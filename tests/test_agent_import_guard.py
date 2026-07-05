@@ -23,9 +23,17 @@ import sys
 import agentic_cpu
 from agentic_cpu import router, agents, approvals, jobs, action_log, graph, llm, config, schemas
 from agentic_cpu.agents import (company_setup, safety_observation, risk_assessment,
-    audit_writer, capa_writer, training_writer, vision_improvement)
+    audit_writer, capa_writer, training_writer, vision_improvement, reviewer)
 from agentic_cpu.tools import (vision_tools, document_tools, risk_tools,
-    audit_tools, capa_tools, training_tools)
+    audit_tools, capa_tools, training_tools, llm_rewrite_tools)
+from agentic_cpu.context import context_builder
+from agentic_cpu.adapters import sms_formatter
+from agentic_cpu.memory import approved_examples
+from agentic_cpu.knowledge import standards_tools
+# exercise the grounding path so any lazily-imported GPU dep would surface
+standards_tools.lookup_references("person_forklift_proximity")
+context_builder.build_context_pack({{"detection_context": {{}}, "company_profile": {{}}}},
+    "risk_assessment_approve")
 forbidden = {forbidden!r}
 leaked = sorted(m for m in forbidden if m in sys.modules)
 print("LEAKED:" + ",".join(leaked))

@@ -36,6 +36,8 @@ class AgentDraftRequest(BaseModel):
 
     company_profile: Dict[str, Any] = Field(default_factory=dict)
     detection_context: Dict[str, Any] = Field(default_factory=dict)
+    # site/zone/asset context used to ground the draft (informational; optional)
+    site_context: Dict[str, Any] = Field(default_factory=dict)
     notes: Optional[str] = None
     source: Dict[str, Any] = Field(default_factory=dict)
     # optional inline payload (e.g. an audit finding to turn into a CAPA)

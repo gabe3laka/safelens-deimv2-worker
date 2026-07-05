@@ -74,6 +74,21 @@ def llm_model() -> str:
     return os.getenv("CPU_AGENT_LLM_MODEL", "mock").strip()
 
 
+def llm_base_url() -> str:
+    """Base URL for an OpenAI-compatible provider (e.g. Qwen served via vLLM /
+    Ollama / RunPod / LM Studio). Empty unless configured at deploy time."""
+    return os.getenv("CPU_AGENT_LLM_BASE_URL", "").strip()
+
+
+def llm_api_key_present() -> bool:
+    """True if an API key env is set (non-sensitive boolean for snapshots)."""
+    return bool(os.getenv("CPU_AGENT_LLM_API_KEY"))
+
+
+def llm_timeout_s() -> float:
+    return max(1.0, _float("CPU_AGENT_LLM_TIMEOUT_S", 20.0))
+
+
 def disable_on_gpu_pressure() -> bool:
     return _bool("CPU_AGENT_DISABLE_ON_GPU_PRESSURE", True)
 
@@ -111,6 +126,8 @@ def snapshot() -> Dict[str, Any]:
         "checkpointer_backend": checkpointer_backend(),
         "llm_provider": llm_provider(),
         "llm_model": llm_model(),
+        "llm_base_url_set": bool(llm_base_url()),
+        "llm_api_key_present": llm_api_key_present(),
         "disable_on_gpu_pressure": disable_on_gpu_pressure(),
         "max_gpu_busy_ratio": max_gpu_busy_ratio(),
     }

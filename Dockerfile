@@ -440,6 +440,14 @@ ENV CPU_AGENT_ACTION_LOG_BACKEND="memory"
 ENV CHECKPOINTER_BACKEND="memory"
 ENV CPU_AGENT_LLM_PROVIDER="mock"
 ENV CPU_AGENT_LLM_MODEL="mock"
+# Optional Qwen (TEXT/instruct) agentic drafting provider. Off by default (mock).
+# To enable at deploy time set CPU_AGENT_LLM_PROVIDER=qwen, point BASE_URL at an
+# OpenAI-compatible server (vLLM/Ollama/RunPod/LM Studio) and (optionally) supply
+# an API key via the environment -- NEVER bake a key into the image. Qwen only
+# polishes free-text wording; on any error the agents degrade to the deterministic
+# draft. This is separate from the live GPU vision/Gemini path (never touched).
+ENV CPU_AGENT_LLM_BASE_URL=""
+ENV CPU_AGENT_LLM_TIMEOUT_S="20"
 ENV CPU_AGENT_DISABLE_ON_GPU_PRESSURE="true"
 ENV CPU_AGENT_MAX_GPU_BUSY_RATIO="0.85"
 

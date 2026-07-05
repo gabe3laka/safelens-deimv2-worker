@@ -114,13 +114,20 @@ New `detect` log fields: `primary_risk_focus_cache_size`,
 | `CPU_AGENT_REQUIRE_APPROVAL` | `true` | serious actions require explicit approval to execute |
 | `CPU_AGENT_ACTION_LOG_BACKEND` | `memory` | `memory` (not durable) \| `postgres` \| `supabase` |
 | `CHECKPOINTER_BACKEND` | `memory` | graph/checkpoint state backend (`memory` not durable) |
-| `CPU_AGENT_LLM_PROVIDER` | `mock` | `mock` \| `openai` \| `azure-openai` \| `anthropic` |
-| `CPU_AGENT_LLM_MODEL` | `mock` | model id for a real provider |
+| `CPU_AGENT_LLM_PROVIDER` | `mock` | `mock` \| `qwen` \| `openai` \| `azure-openai` \| `anthropic` |
+| `CPU_AGENT_LLM_MODEL` | `mock` | model id for a real provider (e.g. `qwen2.5-7b-instruct`) |
+| `CPU_AGENT_LLM_BASE_URL` | _(empty)_ | OpenAI-compatible base URL for `qwen` (vLLM/Ollama/RunPod/LM Studio), e.g. `http://.../v1` |
+| `CPU_AGENT_LLM_API_KEY` | _(unset)_ | optional key for `qwen`; many local servers need none — set at deploy time, never baked |
+| `CPU_AGENT_LLM_TIMEOUT_S` | `20` | per-call timeout for a real LLM provider |
 | `CPU_AGENT_DISABLE_ON_GPU_PRESSURE` | `true` | CPU agent degrades first under GPU pressure |
 | `CPU_AGENT_MAX_GPU_BUSY_RATIO` | `0.85` | GPU-busy ratio above which the agent degrades |
 
 A real LLM provider also needs a key in the environment (e.g. `OPENAI_API_KEY` /
-`ANTHROPIC_API_KEY`) — set at deploy time, never baked into the image.
+`ANTHROPIC_API_KEY`, or the optional `CPU_AGENT_LLM_API_KEY` for `qwen`) — set at
+deploy time, never baked into the image. `qwen` is a **text/instruct** drafting
+model (agentic wording only); it is not a vision model and never touches `/detect`,
+Gemini, or any live reasoning path. On any Qwen error the agents degrade to the
+deterministic draft, so a report is always produced without a key.
 
 ## Production notes
 

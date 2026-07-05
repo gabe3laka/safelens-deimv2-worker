@@ -1,0 +1,108 @@
+{
+  "schema": "hazard_to_reference_map.v1",
+  "note": "hazard_type -> reference keys into iso45001_clause_map / nebosh_topic_map / uae_hse_public_regs, plus 'external' free-text pointers (OSHA/UK HSE) mirrored from the deterministic risk engine's STANDARD_REF. Deterministic lookup only. Unknown hazard_types resolve to no references and the caller marks reference_status=needs_human_verification.",
+  "map": {
+    "ppe_missing_hardhat": {
+      "iso45001": ["8.1.2", "7.2"],
+      "nebosh": ["ppe"],
+      "uae": ["decree_law_33_2021_osh", "oshad_sf"],
+      "external": ["OSHA 29 CFR 1926.100 (Head Protection)"]
+    },
+    "ppe_missing_vest": {
+      "iso45001": ["8.1.2", "7.3"],
+      "nebosh": ["ppe", "workplace_transport"],
+      "uae": ["decree_law_33_2021_osh"],
+      "external": ["OSHA 29 CFR 1926.201 / hi-vis policy"]
+    },
+    "ppe_missing_gloves": {
+      "iso45001": ["8.1.2"],
+      "nebosh": ["ppe"],
+      "uae": ["mohre_osh_general"],
+      "external": ["Task PPE assessment"]
+    },
+    "person_forklift_proximity": {
+      "iso45001": ["8.1.2", "6.1.2.2"],
+      "nebosh": ["workplace_transport"],
+      "uae": ["decree_law_33_2021_osh", "oshad_sf", "dubai_hsems"],
+      "external": ["OSHA 1926.602 / pedestrian-vehicle segregation"]
+    },
+    "person_vehicle_proximity": {
+      "iso45001": ["8.1.2", "6.1.2.2"],
+      "nebosh": ["workplace_transport"],
+      "uae": ["decree_law_33_2021_osh", "oshad_sf"],
+      "external": ["OSHA 1926.601 / traffic management"]
+    },
+    "fire": {
+      "iso45001": ["8.2"],
+      "nebosh": ["fire_safety"],
+      "uae": ["uae_fire_life_safety_code"],
+      "external": ["OSHA 1926.150 (Fire Protection)"]
+    },
+    "smoke": {
+      "iso45001": ["8.2"],
+      "nebosh": ["fire_safety"],
+      "uae": ["uae_fire_life_safety_code"],
+      "external": ["OSHA 1926.150 (Fire Protection)"]
+    },
+    "blocked_exit": {
+      "iso45001": ["8.2"],
+      "nebosh": ["emergency_egress"],
+      "uae": ["uae_fire_life_safety_code"],
+      "external": ["OSHA 1910.36 (Means of Egress)"]
+    },
+    "object_near_edge": {
+      "iso45001": ["8.1.2", "6.1.2.1"],
+      "nebosh": ["manual_and_load_handling"],
+      "uae": ["mohre_osh_general"],
+      "external": ["Housekeeping / dropped-object prevention"]
+    },
+    "working_at_height_ladder": {
+      "iso45001": ["8.1.2", "7.2"],
+      "nebosh": ["work_at_height"],
+      "uae": ["decree_law_33_2021_osh", "oshad_sf"],
+      "external": ["UK HSE INDG401 / Work at Height Regs 2005"]
+    },
+    "scaffold_proximity": {
+      "iso45001": ["8.1.2"],
+      "nebosh": ["work_at_height"],
+      "uae": ["oshad_sf", "dubai_hsems"],
+      "external": ["OSHA 1926 Subpart L (Scaffolds)"]
+    },
+    "spill_slip": {
+      "iso45001": ["8.1.2"],
+      "nebosh": ["slips_and_trips"],
+      "uae": ["mohre_osh_general"],
+      "external": ["UK HSE slips & trips / housekeeping"]
+    },
+    "electrical_exposed": {
+      "iso45001": ["8.1.2"],
+      "nebosh": ["electricity"],
+      "uae": ["decree_law_33_2021_osh"],
+      "external": ["OSHA 1926 Subpart K (Electrical) / LOTO"]
+    },
+    "suspended_load_overhead": {
+      "iso45001": ["8.1.2", "6.1.2.2"],
+      "nebosh": ["manual_and_load_handling"],
+      "uae": ["oshad_sf"],
+      "external": ["OSHA 1926.251 / lifting operations"]
+    },
+    "open_hole_fall": {
+      "iso45001": ["8.1.2"],
+      "nebosh": ["confined_and_excavation", "work_at_height"],
+      "uae": ["oshad_sf", "dubai_hsems"],
+      "external": ["OSHA 1926.501 (Fall Protection)"]
+    },
+    "heat_stress": {
+      "iso45001": ["6.1.2.2", "8.1.2"],
+      "nebosh": ["managing_health_and_safety"],
+      "uae": ["midday_break_rule", "decree_law_33_2021_osh"],
+      "external": ["OSHA-NIOSH heat stress guidance"]
+    }
+  },
+  "generic_fallback": {
+    "iso45001": ["6.1.2", "8.1.2"],
+    "nebosh": ["risk_assessment"],
+    "uae": ["mohre_osh_general"],
+    "external": []
+  }
+}

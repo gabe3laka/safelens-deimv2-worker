@@ -92,7 +92,7 @@ def _run_draft(action_type: str, body: Dict[str, Any]):
     if guard:
         return guard
     try:
-        job_id = jobs.submit_and_wait(action_type, agents.dispatch, action_type, body or {})
+        job_id = jobs.submit_and_wait(action_type, agents.build_draft, action_type, body or {})
     except jobs.QueueFull as exc:
         return JSONResponse({"ok": False, "error": "queue_full", "detail": str(exc)},
                             status_code=429)
