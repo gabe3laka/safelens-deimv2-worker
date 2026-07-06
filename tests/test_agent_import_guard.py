@@ -28,12 +28,16 @@ from agentic_cpu.tools import (vision_tools, document_tools, risk_tools,
     audit_tools, capa_tools, training_tools, llm_rewrite_tools)
 from agentic_cpu.context import context_builder
 from agentic_cpu.adapters import sms_formatter
-from agentic_cpu.memory import approved_examples
+from agentic_cpu.memory import approved_examples, base, file_store, registry, get_store
 from agentic_cpu.knowledge import standards_tools
-# exercise the grounding path so any lazily-imported GPU dep would surface
+from agentic_cpu import observability
+from agentic_cpu.eval import run_eval
+# exercise grounding + memory + eval so any lazily-imported GPU dep would surface
 standards_tools.lookup_references("person_forklift_proximity")
 context_builder.build_context_pack({{"detection_context": {{}}, "company_profile": {{}}}},
     "risk_assessment_approve")
+get_store()
+run_eval.run()
 forbidden = {forbidden!r}
 leaked = sorted(m for m in forbidden if m in sys.modules)
 print("LEAKED:" + ",".join(leaked))

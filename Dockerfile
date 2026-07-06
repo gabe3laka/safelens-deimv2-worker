@@ -438,6 +438,15 @@ ENV CPU_AGENT_JOB_TIMEOUT_MS="30000"
 ENV CPU_AGENT_REQUIRE_APPROVAL="true"
 ENV CPU_AGENT_ACTION_LOG_BACKEND="memory"
 ENV CHECKPOINTER_BACKEND="memory"
+# Retrieval memory (approved-example grounding), pluggable MemoryStore seam:
+#  * file (default) -- in-process; durable ONLY when CPU_AGENT_MEMORY_FILE points
+#    at a mounted volume (e.g. /runpod-volume/agentic/approved_examples.json).
+#  * cognee -- planned Phase-2 drop-in (graph+vector), same interface, flag-gated.
+# Only HUMAN-APPROVED drafts are ever stored; memory advises free-text wording only
+# and can never change risk scoring or the approval gate.
+ENV CPU_AGENT_MEMORY_PROVIDER="file"
+ENV CPU_AGENT_MEMORY_FILE=""
+ENV CPU_AGENT_MEMORY_MAX="500"
 ENV CPU_AGENT_LLM_PROVIDER="mock"
 ENV CPU_AGENT_LLM_MODEL="mock"
 # Optional Qwen (TEXT/instruct) agentic drafting provider. Off by default (mock).

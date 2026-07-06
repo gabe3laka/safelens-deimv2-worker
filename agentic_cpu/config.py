@@ -62,6 +62,22 @@ def action_log_backend() -> str:
     return os.getenv("CPU_AGENT_ACTION_LOG_BACKEND", "memory").strip().lower()
 
 
+def memory_provider() -> str:
+    """Retrieval-memory backend for approved examples. `file` (default) is the
+    in-process / optional-JSON store; `cognee` is a future drop-in (Phase 2)."""
+    return os.getenv("CPU_AGENT_MEMORY_PROVIDER", "file").strip().lower()
+
+
+def memory_file() -> str:
+    """Optional JSON path for the file memory store (durable only on a mounted
+    volume). Empty = in-process only (MVP default, not durable)."""
+    return os.getenv("CPU_AGENT_MEMORY_FILE", "").strip()
+
+
+def memory_max() -> int:
+    return max(1, _int("CPU_AGENT_MEMORY_MAX", 500))
+
+
 def checkpointer_backend() -> str:
     return os.getenv("CHECKPOINTER_BACKEND", "memory").strip().lower()
 
@@ -124,6 +140,8 @@ def snapshot() -> Dict[str, Any]:
         "require_approval": require_approval(),
         "action_log_backend": action_log_backend(),
         "checkpointer_backend": checkpointer_backend(),
+        "memory_provider": memory_provider(),
+        "memory_file_set": bool(memory_file()),
         "llm_provider": llm_provider(),
         "llm_model": llm_model(),
         "llm_base_url_set": bool(llm_base_url()),
