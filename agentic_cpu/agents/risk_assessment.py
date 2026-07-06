@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
+from ..knowledge import standards_tools
 from ..tools import risk_tools, vision_tools
 from . import new_action
 
@@ -28,13 +29,19 @@ def draft(req: Dict[str, Any]) -> Dict[str, Any]:
         residual = risk_tools.residual_after_controls(int(sc["severity"]), int(sc["likelihood"]))
         controls = h.get("recommended_controls") or risk_tools.controls_for(h.get("hazard_type"))
         max_score = max(max_score, int(sc["risk_score"]))
+        refs = standards_tools.lookup_references(
+            h.get("hazard_type"),
+            frameworks=profile.get("regulatory_frameworks"),
+            country=profile.get("country"),
+        )
         rows.append({
             "hazard_type": h.get("hazard_type", "unknown"),
             "where_observed": dc.get("session_id") or "live camera",
             "initial": sc,
             "recommended_controls": controls,
             "residual": residual,
-            "standard_reference": "to verify",
+            "standard_references": refs,
+            "reference_status": standards_tools.reference_status_for(refs),
         })
 
     payload = {

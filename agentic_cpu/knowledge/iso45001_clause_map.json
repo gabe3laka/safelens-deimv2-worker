@@ -1,0 +1,79 @@
+{
+  "schema": "iso45001_clause_map.v1",
+  "standard": "ISO 45001:2018",
+  "standard_full_name": "Occupational health and safety management systems - Requirements with guidance for use",
+  "note": "Clause numbers + short factual titles + plain-language intent authored locally. No copyrighted ISO standard text is reproduced. Titles are factual clause identifiers; intent is a paraphrase for grounding only. Always verify against the licensed standard.",
+  "default_confidence": 0.85,
+  "clauses": {
+    "4.1": {
+      "title": "Understanding the organization and its context",
+      "intent": "Consider the internal and external issues that affect the OH&S management system before drafting controls.",
+      "confidence": 0.8
+    },
+    "5.4": {
+      "title": "Consultation and participation of workers",
+      "intent": "Involve workers (and their representatives) when identifying hazards and deciding controls.",
+      "confidence": 0.8
+    },
+    "6.1.2": {
+      "title": "Hazard identification and assessment of risks and opportunities",
+      "intent": "Establish an ongoing, proactive process to identify hazards arising from routine and non-routine activities.",
+      "confidence": 0.9
+    },
+    "6.1.2.1": {
+      "title": "Hazard identification",
+      "intent": "Identify hazards from the work environment, equipment, human factors and past incidents on a continual basis.",
+      "confidence": 0.9
+    },
+    "6.1.2.2": {
+      "title": "Assessment of OH&S risks and other risks",
+      "intent": "Assess OH&S risks from identified hazards using a defined, repeatable methodology (e.g. severity x likelihood).",
+      "confidence": 0.9
+    },
+    "6.1.3": {
+      "title": "Determination of legal requirements and other requirements",
+      "intent": "Identify the legal and other requirements that apply to each hazard before finalizing controls.",
+      "confidence": 0.75
+    },
+    "7.2": {
+      "title": "Competence",
+      "intent": "Ensure workers are competent for their tasks through training, education or experience.",
+      "confidence": 0.85
+    },
+    "7.3": {
+      "title": "Awareness",
+      "intent": "Make workers aware of the hazards, the controls and the consequences of not following them.",
+      "confidence": 0.8
+    },
+    "7.4": {
+      "title": "Communication",
+      "intent": "Communicate relevant OH&S information (including hazards and controls) to and from workers.",
+      "confidence": 0.75
+    },
+    "8.1.2": {
+      "title": "Eliminating hazards and reducing OH&S risks",
+      "intent": "Apply the hierarchy of controls: eliminate, substitute, engineering controls, administrative controls, then PPE.",
+      "confidence": 0.92
+    },
+    "8.2": {
+      "title": "Emergency preparedness and response",
+      "intent": "Prepare for, and plan a response to, potential emergency situations such as fire.",
+      "confidence": 0.85
+    },
+    "9.1": {
+      "title": "Monitoring, measurement, analysis and evaluation",
+      "intent": "Monitor and measure OH&S performance, including the effectiveness of controls.",
+      "confidence": 0.75
+    },
+    "9.2": {
+      "title": "Internal audit",
+      "intent": "Conduct planned internal audits to check the OH&S management system conforms and is effective.",
+      "confidence": 0.85
+    },
+    "10.2": {
+      "title": "Incident, nonconformity and corrective action",
+      "intent": "React to incidents/nonconformities, control and correct them, and take corrective action to prevent recurrence.",
+      "confidence": 0.9
+    }
+  }
+}

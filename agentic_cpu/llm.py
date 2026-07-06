@@ -2,10 +2,27 @@
 agentic_cpu/llm.py -- the LLM seam for the CPU agents.
 
 Default provider is `mock`: a deterministic, key-free echo used by tests and CPU
-integration. An external provider (e.g. OpenAI-compatible / Anthropic) can be
-wired at deploy time via env (CPU_AGENT_LLM_PROVIDER / model + an API key in the
-environment, NEVER baked into the image). The agents are written to work fully in
-mock mode, so a real key is never required.
+integration. An external provider can be wired at deploy time via env
+(CPU_AGENT_LLM_PROVIDER / model + an API key in the environment, NEVER baked into
+the image). Supported providers:
+
+    mock          -- deterministic, key-free (default)
+    qwen          -- Qwen 7B (or any OpenAI-compatible chat model) served over
+                     HTTP by vLLM / Ollama / RunPod / LM Studio. TEXT/INSTRUCT
+                     only -- this is the agentic drafting model, NOT a vision
+                     model, and it never touches the /detect reasoning path.
+    openai        -- OpenAI-compatible chat completions
+    anthropic     -- Anthropic messages API
+
+Qwen env:
+    CPU_AGENT_LLM_PROVIDER=qwen
+    CPU_AGENT_LLM_MODEL=qwen2.5-7b-instruct
+    CPU_AGENT_LLM_BASE_URL=http://.../v1
+    CPU_AGENT_LLM_API_KEY=...        (optional; many local servers need none)
+
+The agents are written to work fully in mock mode, so a real key is never
+required, and complete() degrades to the mock response on ANY provider error so a
+draft is always produced.
 
 This module imports NO GPU deps; httpx (already a worker dep) is imported lazily
 only when a real provider is configured.
@@ -34,6 +51,10 @@ def _has_external() -> bool:
         return bool(os.getenv("OPENAI_API_KEY"))
     if provider == "anthropic":
         return bool(os.getenv("ANTHROPIC_API_KEY"))
+    if provider == "qwen":
+        # OpenAI-compatible server; an API key is optional (vLLM/Ollama often
+        # need none), so a configured base URL is what marks it usable.
+        return bool(config.llm_base_url())
     return False
 
 
@@ -70,6 +91,25 @@ def _external_complete(prompt: str, system: Optional[str],
     import httpx
     provider = config.llm_provider()
     model = config.llm_model()
+    if provider == "qwen":
+        base = config.llm_base_url()
+        if not base:
+            raise RuntimeError("qwen provider requires CPU_AGENT_LLM_BASE_URL")
+        key = os.getenv("CPU_AGENT_LLM_API_KEY")
+        headers = {"Content-Type": "application/json"}
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+        messages = [m for m in (
+            {"role": "system", "content": system} if system else None,
+            {"role": "user", "content": prompt}) if m]
+        r = httpx.post(
+            f"{base.rstrip('/')}/chat/completions",
+            headers=headers,
+            json={"model": model, "messages": messages, "temperature": 0.2},
+            timeout=config.llm_timeout_s(),
+        )
+        r.raise_for_status()
+        return r.json()["choices"][0]["message"]["content"]
     if provider in ("openai", "azure-openai"):
         key = os.getenv("OPENAI_API_KEY")
         base = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")

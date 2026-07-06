@@ -66,9 +66,70 @@ caller polls `GET /agent/jobs/{job_id}`.
 ## Mock by default — no LLM key, no DB
 
 - `CPU_AGENT_MODE=mock`, `CPU_AGENT_LLM_PROVIDER=mock`: agents build structured
-  drafts deterministically; no API key required. An external provider (OpenAI/
-  Anthropic-compatible) can be configured at deploy time via env + a key in the
-  environment (never baked into the image). See `agentic_cpu/llm.py`.
+  drafts deterministically; no API key required. An external provider (Qwen text/
+  instruct, or OpenAI/Anthropic-compatible) can be configured at deploy time via
+  env + a key in the environment (never baked into the image). See
+  `agentic_cpu/llm.py`.
+
+## Grounded drafting pipeline (deterministic → Qwen wording → review)
+
+Draft routes run this pipeline (`agentic_cpu.agents.build_draft`) — **no LangGraph
+yet**; the focus is context quality for Qwen, not orchestration:
+
+```
+dispatch (deterministic, grounded draft)
+  -> context_builder.build_context_pack   (detection JSON, hazards, site/zone/asset,
+                                            company SMS profile, ISO/NEBOSH/UAE refs,
+                                            approved examples, output constraints)
+  -> llm_rewrite_tools (optional Qwen)     (polishes ONLY whitelisted free-text)
+  -> reviewer.review                       (pre-approval checklist + hard invariants)
+  -> approvals.register                    (status=pending_approval, human-gated)
+```
+
+Everything after `dispatch` is best-effort: any failure degrades to the plain
+deterministic draft. Human approval is unchanged — `approvals.execute()` with
+`approved=true` remains the only finalization route.
+
+### Structured standards references (no "to verify")
+
+`agentic_cpu/knowledge/` holds deterministic reference maps — ISO 45001 clauses,
+NEBOSH topic areas, UAE public HSE regs, and a `hazard_type → references` map.
+`standards_tools.lookup_references(hazard_type, frameworks, country)` returns
+structured references (clause/topic number, short factual title, plain-language
+intent, source pointer, confidence). **No copyrighted ISO/NEBOSH text is stored.**
+Risk-assessment rows and audit findings now carry `standard_references` +
+`reference_status`; when a hazard cannot be mapped the field is
+`reference_status: "needs_human_verification"` instead of a raw `to verify` string.
+
+### Qwen (text/instruct) — free-text wording only
+
+`CPU_AGENT_LLM_PROVIDER=qwen` points at any OpenAI-compatible server
+(`CPU_AGENT_LLM_BASE_URL`, optional `CPU_AGENT_LLM_API_KEY`). Qwen may **only**
+reword whitelisted free-text (narrative / summary / description / notes / SMS
+free-text). It can never change `risk_score`, `risk_level`, `severity`,
+`likelihood`, `bbox`, track IDs, alert status, approval status, provenance, or
+source IDs — enforced by a whitelist in `llm_rewrite_tools` and re-checked by the
+reviewer, which restores any drifted protected field from the deterministic
+baseline. Qwen is a drafting model only: it never touches `/detect`, the risk
+engine, the Gemini box-decision path, temporal reasoning, or any live HSE alert.
+
+### Company SMS adapter + approved-example memory
+
+`agentic_cpu/adapters/sms_formatter.py` maps a canonical draft into a company's
+Safety Management System format (`CompanySmsProfile`: severity scale, category
+map, required fields, output style) — deterministic mapping first, Qwen wording
+only after. `agentic_cpu/memory/approved_examples.py` stores **human-approved**
+drafts only (written on `approvals.execute`) and feeds them back into the context
+pack, so drafts imitate wording a competent person already accepted.
+
+### Reviewer checklist (before approval)
+
+`agentic_cpu/agents/reviewer.py` runs before registration and flags: raw
+`to verify` placeholders, missing required SMS fields, hazards lacking references
+(and not marked for verification), any drift in severity/likelihood/risk score vs
+the deterministic baseline (restored), a missing disclaimer, a missing human-
+approval requirement, and unsupported legal/compliance claims. It never approves
+or finalizes — the human still does.
 
 ## Durability (read this before production)
 

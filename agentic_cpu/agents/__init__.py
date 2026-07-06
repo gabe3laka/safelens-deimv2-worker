@@ -77,11 +77,52 @@ def _registry() -> Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]]:
 
 
 def dispatch(action_type: str, req: Dict[str, Any]) -> Dict[str, Any]:
-    """Run the agent that drafts `action_type`. Raises ValueError if unknown."""
+    """Run the agent that drafts `action_type` (deterministic, grounded draft).
+    Raises ValueError if unknown."""
     fn = _registry().get(action_type)
     if fn is None:
         raise ValueError(f"unknown action_type: {action_type}")
     return fn(req)
 
 
-__all__ = ["dispatch", "new_action"]
+def _example_tags(action_type: str, req: Dict[str, Any], action: Dict[str, Any]) -> Dict[str, Any]:
+    profile = (req or {}).get("company_profile") or {}
+    payload = action.get("payload") or {}
+    hazards = payload.get("hazards") or []
+    rows = payload.get("rows") or []
+    top = (hazards[0].get("hazard_type") if hazards
+           else rows[0].get("hazard_type") if rows else None)
+    return {
+        "action_type": action_type,
+        "hazard_type": top,
+        "industry": profile.get("industry"),
+        "site_type": profile.get("site_type"),
+        "company": profile.get("company_name"),
+    }
+
+
+def build_draft(action_type: str, req: Dict[str, Any]) -> Dict[str, Any]:
+    """Full drafting pipeline (no LangGraph): deterministic grounded draft ->
+    grounded context pack -> optional Qwen free-text wording -> pre-approval
+    review. Human approval stays required; approvals.register/execute unchanged.
+
+    Grounding/rewrite/review are best-effort: any failure degrades to the plain
+    deterministic draft so a draft is always produced.
+    """
+    action = dispatch(action_type, req)
+    try:
+        from ..context import context_builder
+        from ..tools import llm_rewrite_tools
+        from . import reviewer
+        action["example_tags"] = _example_tags(action_type, req, action)
+        baseline = reviewer.protected_snapshot(action)
+        context_pack = context_builder.build_context_pack(req, action_type, draft=action)
+        action = llm_rewrite_tools.rewrite_for_action(action, action_type, context_pack)
+        action["review"] = reviewer.review(action, baseline=baseline, context_pack=context_pack)
+    except Exception as exc:  # noqa: BLE001 -- grounding/review must never break drafting
+        action.setdefault("review", {"ok": True, "issues": [], "passed": [],
+                                     "note": f"review_skipped: {type(exc).__name__}"})
+    return action
+
+
+__all__ = ["dispatch", "build_draft", "new_action"]

@@ -57,11 +57,13 @@ def status_snapshot() -> Dict[str, Any]:
 
 
 def reset_all() -> None:
-    """Test helper: clear jobs, approvals, and the action log."""
+    """Test helper: clear jobs, approvals, the action log, and approved examples."""
     from . import action_log, approvals, jobs
+    from .memory import approved_examples
     jobs.reset()
     approvals.reset()
     action_log.reset()
+    approved_examples.reset()
 
 
 __all__ = ["enabled", "ready", "get_router", "status_snapshot", "reset_all"]

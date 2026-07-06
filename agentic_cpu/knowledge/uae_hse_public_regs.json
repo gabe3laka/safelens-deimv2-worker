@@ -1,0 +1,45 @@
+{
+  "schema": "uae_hse_public_regs.v1",
+  "jurisdiction": "United Arab Emirates",
+  "note": "Public UAE HSE regulatory pointers (federal + emirate frameworks) with plain-language intent authored locally. No proprietary framework text is reproduced. Regulation numbers/versions change; every entry carries confidence and MUST be verified by a competent person against the current official source.",
+  "country_aliases": ["uae", "ae", "united arab emirates", "u.a.e."],
+  "default_confidence": 0.55,
+  "regulations": {
+    "decree_law_33_2021_osh": {
+      "title": "Federal Decree-Law No. 33 of 2021 (Regulation of Labour Relations) - OSH duties",
+      "intent": "Employers must protect workers from occupational hazards and provide a safe working environment and means of prevention.",
+      "source_pointer": "UAE Federal Decree-Law No. 33 of 2021, occupational safety provisions (MOHRE)",
+      "confidence": 0.6
+    },
+    "mohre_osh_general": {
+      "title": "MOHRE occupational safety and health obligations",
+      "intent": "General employer duty to assess risks, provide safety measures, PPE and worker OSH awareness in private-sector workplaces.",
+      "source_pointer": "UAE Ministry of Human Resources & Emiratisation (MOHRE) OSH guidance",
+      "confidence": 0.5
+    },
+    "midday_break_rule": {
+      "title": "Midday work ban (summer heat-stress rule)",
+      "intent": "Outdoor work under direct sun is prohibited during the announced afternoon hours in the summer period to prevent heat stress.",
+      "source_pointer": "UAE MOHRE annual Midday Break resolution",
+      "confidence": 0.6
+    },
+    "oshad_sf": {
+      "title": "Abu Dhabi OSHAD-SF (Occupational Safety and Health Abu Dhabi - System Framework)",
+      "intent": "Abu Dhabi entities apply the OSHAD system framework: risk management, hierarchy of controls, and mechanisms/COPs per activity.",
+      "source_pointer": "OSHAD System Framework (Abu Dhabi)",
+      "confidence": 0.6
+    },
+    "dubai_hsems": {
+      "title": "Dubai Municipality HSE Management System (HSEMS)",
+      "intent": "Dubai worksites follow the municipality HSE management system, including risk assessment and control requirements.",
+      "source_pointer": "Dubai Municipality HSE Department - HSEMS technical guidelines",
+      "confidence": 0.55
+    },
+    "uae_fire_life_safety_code": {
+      "title": "UAE Fire and Life Safety Code of Practice",
+      "intent": "Maintain fire detection, suppression, and unobstructed means of escape; plan and drill emergency evacuation.",
+      "source_pointer": "UAE Civil Defence - Fire and Life Safety Code of Practice",
+      "confidence": 0.6
+    }
+  }
+}

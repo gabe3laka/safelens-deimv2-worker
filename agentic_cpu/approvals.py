@@ -55,8 +55,9 @@ def preview(action_type: str, payload: Dict[str, Any],
     """Produce + register a draft for review (does not execute)."""
     req = {"detection_context": payload.get("detection_context", payload),
            "company_profile": payload.get("company_profile", {}),
+           "site_context": payload.get("site_context", {}),
            "notes": payload.get("notes"), "payload": payload, "source": source}
-    action = agents.dispatch(action_type, req)
+    action = agents.build_draft(action_type, req)
     return register(action)
 
 
@@ -94,6 +95,12 @@ def execute(action_id: str, approved: bool, approved_by: Optional[str]) -> Dict[
         "ts_ms": _now_ms(),
     })
     _metric("cpu_agent_actions_executed_total")
+    # Capture the human-approved result as a grounding example (approved-only).
+    try:
+        from .memory import approved_examples
+        approved_examples.store_from_action(stored)
+    except Exception:  # noqa: BLE001 -- memory must never break approval
+        pass
     return {"ok": True, "action_id": action_id, "status": "executed", "action": stored}
 
 

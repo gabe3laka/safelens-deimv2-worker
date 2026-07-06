@@ -1,0 +1,74 @@
+{
+  "schema": "nebosh_topic_map.v1",
+  "source": "NEBOSH National/International General Certificate - public syllabus topic areas",
+  "note": "Topic-area identifiers + plain-language intent authored locally. No NEBOSH syllabus or course text is reproduced. Use as a study/briefing pointer only; confirm the current syllabus element.",
+  "default_confidence": 0.6,
+  "topics": {
+    "managing_health_and_safety": {
+      "title": "Management of health and safety",
+      "intent": "General duty to plan, organise, control, monitor and review health and safety.",
+      "syllabus_pointer": "NEBOSH General Certificate - management of H&S",
+      "confidence": 0.6
+    },
+    "risk_assessment": {
+      "title": "Risk assessment",
+      "intent": "Identify hazards, evaluate risk, decide proportionate controls and record significant findings.",
+      "syllabus_pointer": "NEBOSH General Certificate - risk assessment",
+      "confidence": 0.7
+    },
+    "work_at_height": {
+      "title": "Work at height",
+      "intent": "Prevent falls from height using collective protection before personal fall protection.",
+      "syllabus_pointer": "NEBOSH General Certificate - work equipment / working at height",
+      "confidence": 0.7
+    },
+    "workplace_transport": {
+      "title": "Movement of people and vehicles",
+      "intent": "Separate pedestrians from vehicles and manage traffic routes, visibility and speed.",
+      "syllabus_pointer": "NEBOSH General Certificate - transport operations",
+      "confidence": 0.7
+    },
+    "fire_safety": {
+      "title": "Fire safety",
+      "intent": "Control ignition sources and fuel, maintain means of escape, and plan emergency response.",
+      "syllabus_pointer": "NEBOSH General Certificate - fire",
+      "confidence": 0.7
+    },
+    "electricity": {
+      "title": "Electrical safety",
+      "intent": "Prevent contact with live parts through isolation, guarding and safe systems of work.",
+      "syllabus_pointer": "NEBOSH General Certificate - electricity",
+      "confidence": 0.65
+    },
+    "slips_and_trips": {
+      "title": "Slips, trips and housekeeping",
+      "intent": "Control contamination, obstructions and floor condition to prevent slips and trips.",
+      "syllabus_pointer": "NEBOSH General Certificate - movement of people (slips, trips, falls)",
+      "confidence": 0.65
+    },
+    "ppe": {
+      "title": "Personal protective equipment",
+      "intent": "Use PPE as the last line of defence after higher controls; ensure suitability, fit and use.",
+      "syllabus_pointer": "NEBOSH General Certificate - PPE",
+      "confidence": 0.6
+    },
+    "manual_and_load_handling": {
+      "title": "Load handling and lifting operations",
+      "intent": "Plan lifts, keep people clear of suspended loads, and use suitable, inspected lifting gear.",
+      "syllabus_pointer": "NEBOSH General Certificate - manual and mechanical handling",
+      "confidence": 0.6
+    },
+    "confined_and_excavation": {
+      "title": "Excavations and openings",
+      "intent": "Protect open holes and excavations against falls and collapse; cover, guard and sign them.",
+      "syllabus_pointer": "NEBOSH Construction Certificate - excavations",
+      "confidence": 0.55
+    },
+    "emergency_egress": {
+      "title": "Means of escape",
+      "intent": "Keep escape routes and exits clear and available at all times.",
+      "syllabus_pointer": "NEBOSH General Certificate - fire / means of escape",
+      "confidence": 0.65
+    }
+  }
+}
