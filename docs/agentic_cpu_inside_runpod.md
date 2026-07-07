@@ -139,6 +139,16 @@ golden set through the pipeline and gates on the invariants that must never
 regress: risk fields never move from the deterministic baseline, the reviewer
 passes, grounding is present where expected, and no raw `to verify` leaks.
 
+`agentic_cpu/knowledge/coverage_report.py` prints the standards-map coverage
+(each known hazard → grounded vs `needs_human_verification`, with reference counts)
+and fails on any **dangling reference** (a map entry pointing at an ISO clause /
+NEBOSH topic / UAE reg that doesn't exist) — a CI-usable integrity gate for growing
+the map deliberately. `agentic_cpu/adapters/sms_presets.py` carries illustrative
+`CompanySmsProfile` presets and a `validate_preset()` reality-check that maps a real
+draft and surfaces which required SMS fields the current draft can and cannot fill
+(informing whether real filing is an API push or an export); the first real pilot
+target becomes its own confirmed preset.
+
 ### Reviewer checklist (before approval)
 
 `agentic_cpu/agents/reviewer.py` runs before registration and flags: raw

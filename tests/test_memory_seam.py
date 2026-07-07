@@ -182,3 +182,48 @@ def test_poisoned_recall_and_hostile_qwen_cannot_move_risk(monkeypatch):
     assert a["payload"]["rows"][0]["initial"]["severity"] == 4
     assert a["requires_human_approval"] is True
     assert a["review"]["ok"] is True
+
+
+# -- Phase 1 item 4: standards coverage report --------------------------------
+
+def test_coverage_report_all_known_grounded_no_dangling():
+    from agentic_cpu.knowledge import coverage_report
+    rep = coverage_report.coverage()
+    assert rep["summary"]["coverage_pct"] == 100.0
+    assert rep["summary"]["dangling_reference_count"] == 0
+    assert rep["summary"]["unmapped_known_hazards"] == []
+
+
+def test_coverage_report_flags_unmapped_hazard():
+    from agentic_cpu.knowledge import coverage_report
+    rep = coverage_report.coverage(hazards=["fire", "totally_unmapped_xyz"])
+    assert "totally_unmapped_xyz" in rep["summary"]["unmapped_known_hazards"]
+    assert rep["summary"]["coverage_pct"] < 100.0
+
+
+def test_coverage_report_integrity_gate_passes():
+    from agentic_cpu.knowledge import coverage_report
+    assert coverage_report.main() == 0   # no dangling references
+
+
+# -- Phase 1 item 5: SMS CompanySmsProfile presets ----------------------------
+
+def test_sms_presets_map_severity_and_category():
+    from agentic_cpu.adapters import sms_presets
+    from agentic_cpu.agents import risk_assessment
+    draft = risk_assessment.draft({"detection_context": _DC, "company_profile": _PROFILE})
+    assert set(sms_presets.list_presets()) >= {"generic_incident_v1",
+                                               "construction_hse_register_v1"}
+    r = sms_presets.validate_preset("construction_hse_register_v1", draft)
+    assert r["severity"]["code"] == "4" and r["category"]["code"] == "plant_transport"
+    assert r["requires_human_approval"] is True
+    # reality check: surfaces required fields the current draft cannot fill
+    assert "zone" in r["missing_required_fields"]
+
+
+def test_sms_preset_never_auto_files():
+    from agentic_cpu.adapters import sms_formatter, sms_presets
+    from agentic_cpu.agents import risk_assessment
+    draft = risk_assessment.draft({"detection_context": _DC, "company_profile": _PROFILE})
+    rec = sms_formatter.map_to_sms(draft, sms_presets.get_preset("generic_incident_v1"))
+    assert rec["status"] == "draft_pending_approval" and rec["requires_human_approval"] is True
