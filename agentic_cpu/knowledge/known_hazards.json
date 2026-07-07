@@ -1,0 +1,22 @@
+{
+  "schema": "known_hazards.v1",
+  "note": "Canonical hazard_type vocabulary the deterministic risk engine can emit. This MIRRORS risk/controls.py + the risk engine's STANDARD_REF (agentic_cpu never imports risk/ -- it consumes JSON). Update this list when the engine gains a hazard so the coverage report flags any hazard that is not yet in hazard_to_reference_map.json.",
+  "hazards": [
+    "ppe_missing_hardhat",
+    "ppe_missing_vest",
+    "ppe_missing_gloves",
+    "person_vehicle_proximity",
+    "person_forklift_proximity",
+    "fire",
+    "smoke",
+    "blocked_exit",
+    "object_near_edge",
+    "working_at_height_ladder",
+    "scaffold_proximity",
+    "spill_slip",
+    "electrical_exposed",
+    "suspended_load_overhead",
+    "open_hole_fall",
+    "heat_stress"
+  ]
+}

@@ -118,9 +118,36 @@ engine, the Gemini box-decision path, temporal reasoning, or any live HSE alert.
 `agentic_cpu/adapters/sms_formatter.py` maps a canonical draft into a company's
 Safety Management System format (`CompanySmsProfile`: severity scale, category
 map, required fields, output style) — deterministic mapping first, Qwen wording
-only after. `agentic_cpu/memory/approved_examples.py` stores **human-approved**
-drafts only (written on `approvals.execute`) and feeds them back into the context
-pack, so drafts imitate wording a competent person already accepted.
+only after. `agentic_cpu/memory/` stores **human-approved** drafts only (written on
+`approvals.execute`) and feeds them back into the context pack, so drafts imitate
+wording a competent person already accepted. It sits behind a pluggable
+`MemoryStore` seam (`memory/base.py`): the default `file` store (`memory/file_store.py`,
+in-process with optional atomic JSON persistence via `CPU_AGENT_MEMORY_FILE`) is
+selected by `CPU_AGENT_MEMORY_PROVIDER=file`. A future `cognee` graph+vector store
+drops into the same interface with **zero pipeline changes** and the same
+failure-safe fallback (store down → no examples → deterministic draft).
+
+### Observability + evaluation (debuggable memory)
+
+Every draft emits a structured `agent_draft` event (`agentic_cpu/observability.py`)
+— action id, whether Qwen ran and which fields it changed, which approved examples
+were recalled (by id + relevance score + source action), and the reviewer verdict —
+and carries an auditable **`memory_context`** block so the human approver can see
+exactly what influenced the draft before signing off (`used:false` with an empty
+list when memory did not contribute). `agentic_cpu/eval/run_eval.py` runs a small
+golden set through the pipeline and gates on the invariants that must never
+regress: risk fields never move from the deterministic baseline, the reviewer
+passes, grounding is present where expected, and no raw `to verify` leaks.
+
+`agentic_cpu/knowledge/coverage_report.py` prints the standards-map coverage
+(each known hazard → grounded vs `needs_human_verification`, with reference counts)
+and fails on any **dangling reference** (a map entry pointing at an ISO clause /
+NEBOSH topic / UAE reg that doesn't exist) — a CI-usable integrity gate for growing
+the map deliberately. `agentic_cpu/adapters/sms_presets.py` carries illustrative
+`CompanySmsProfile` presets and a `validate_preset()` reality-check that maps a real
+draft and surfaces which required SMS fields the current draft can and cannot fill
+(informing whether real filing is an API push or an export); the first real pilot
+target becomes its own confirmed preset.
 
 ### Reviewer checklist (before approval)
 

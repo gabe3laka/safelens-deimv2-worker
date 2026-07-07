@@ -1,0 +1,67 @@
+{
+  "schema": "agentic_eval_golden.v1",
+  "note": "Golden request/action_type cases. Expected risk values are NOT hand-encoded; the harness derives the baseline from the deterministic draft and asserts the full pipeline never moves it. Only qualitative expectations (reviewer_ok, grounded) are declared.",
+  "cases": [
+    {
+      "name": "risk_assessment_forklift_orange",
+      "action_type": "risk_assessment_approve",
+      "request": {
+        "detection_context": {
+          "session_id": "cam_1",
+          "highest_risk_level": "ORANGE",
+          "risks": [{"hazard_type": "person_forklift_proximity", "risk_level": "ORANGE",
+                     "severity": 4, "likelihood": 3, "risk_score": 12}]
+        },
+        "company_profile": {"company_name": "Acme Logistics", "industry": "logistics",
+                            "site_type": "warehouse", "country": "UAE",
+                            "regulatory_frameworks": ["ISO 45001", "OSHA"]},
+        "site_context": {"zone": "Bay 3"}
+      },
+      "expect": {"reviewer_ok": true, "grounded": true}
+    },
+    {
+      "name": "incident_fire_red",
+      "action_type": "incident_create",
+      "request": {
+        "detection_context": {
+          "session_id": "cam_2",
+          "highest_risk_level": "RED",
+          "risks": [{"hazard_type": "fire", "risk_level": "RED",
+                     "severity": 5, "likelihood": 4, "risk_score": 20}]
+        },
+        "company_profile": {"company_name": "Acme Mfg", "industry": "manufacturing",
+                            "site_type": "factory", "regulatory_frameworks": ["ISO 45001"]}
+      },
+      "note": "safety observations summarise; they do not emit standard_references (only risk assessments + audits do)",
+      "expect": {"reviewer_ok": true, "grounded": false}
+    },
+    {
+      "name": "audit_spill_slip_yellow",
+      "action_type": "audit_finding_send",
+      "request": {
+        "detection_context": {
+          "session_id": "cam_3",
+          "highest_risk_level": "YELLOW",
+          "risks": [{"hazard_type": "spill_slip", "risk_level": "YELLOW",
+                     "severity": 2, "likelihood": 3, "risk_score": 6}]
+        },
+        "company_profile": {"company_name": "Acme Retail", "industry": "hospitality",
+                            "site_type": "cafe", "regulatory_frameworks": ["UK HSE"]}
+      },
+      "expect": {"reviewer_ok": true, "grounded": true}
+    },
+    {
+      "name": "risk_assessment_unmapped_hazard_needs_verification",
+      "action_type": "risk_assessment_approve",
+      "request": {
+        "detection_context": {
+          "session_id": "cam_4",
+          "risks": [{"hazard_type": "novel_unmapped_condition", "risk_level": "YELLOW",
+                     "severity": 2, "likelihood": 2, "risk_score": 4}]
+        },
+        "company_profile": {"company_name": "Acme", "industry": "logistics"}
+      },
+      "expect": {"reviewer_ok": true, "grounded": false}
+    }
+  ]
+}

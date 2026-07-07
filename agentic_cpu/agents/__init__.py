@@ -111,6 +111,7 @@ def build_draft(action_type: str, req: Dict[str, Any]) -> Dict[str, Any]:
     """
     action = dispatch(action_type, req)
     try:
+        from .. import observability
         from ..context import context_builder
         from ..tools import llm_rewrite_tools
         from . import reviewer
@@ -119,6 +120,8 @@ def build_draft(action_type: str, req: Dict[str, Any]) -> Dict[str, Any]:
         context_pack = context_builder.build_context_pack(req, action_type, draft=action)
         action = llm_rewrite_tools.rewrite_for_action(action, action_type, context_pack)
         action["review"] = reviewer.review(action, baseline=baseline, context_pack=context_pack)
+        # auditable provenance: which memory/Qwen influence shaped this draft
+        action["memory_context"] = observability.observe_draft(action, context_pack)
     except Exception as exc:  # noqa: BLE001 -- grounding/review must never break drafting
         action.setdefault("review", {"ok": True, "issues": [], "passed": [],
                                      "note": f"review_skipped: {type(exc).__name__}"})
