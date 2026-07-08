@@ -27,11 +27,29 @@ _warned_provider = {"v": ""}
 
 
 def _build(provider: str, path: str, maxlen: int) -> MemoryStore:
-    if provider not in ("file",):
-        if _warned_provider["v"] != provider:
-            log.warning("memory provider %r not available yet; using file store", provider)
-            _warned_provider["v"] = provider
-    return FileMemoryStore(path=path or None, maxlen=maxlen)
+    primary = FileMemoryStore(path=path or None, maxlen=maxlen)
+    if provider == "file":
+        return primary
+    if provider == "cognee":
+        # Stage 0 (shadow): file store stays authoritative; Cognee is dual-written
+        # and shadow-queried for observation only -- no draft output changes.
+        from .cognee_store import CogneeMemoryStore
+        from .shadow_store import ShadowMemoryStore
+        return ShadowMemoryStore(primary, CogneeMemoryStore(), shadow_name="cognee")
+    if _warned_provider["v"] != provider:
+        log.warning("memory provider %r not available; using file store", provider)
+        _warned_provider["v"] = provider
+    return primary
+
+
+def active_provider() -> str:
+    """The provider that actually SERVES recall (authoritative). In Stage 0 shadow
+    this stays `file` even when CPU_AGENT_MEMORY_PROVIDER=cognee, so draft
+    provenance never over-claims that Cognee shaped a draft."""
+    try:
+        return getattr(get_store(), "provider_name", config.memory_provider())
+    except Exception:  # noqa: BLE001
+        return config.memory_provider()
 
 
 def get_store() -> MemoryStore:

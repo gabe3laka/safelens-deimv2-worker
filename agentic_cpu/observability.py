@@ -43,10 +43,20 @@ def _recall_items(context_pack: Optional[Dict[str, Any]]) -> List[Dict[str, Any]
     return items
 
 
+def _recall_provider() -> str:
+    """The provider that actually served recall (authoritative). Stays `file` in
+    Stage 0 shadow so provenance never over-claims Cognee shaped the draft."""
+    try:
+        from .memory import registry
+        return registry.active_provider()
+    except Exception:  # noqa: BLE001
+        return config.memory_provider()
+
+
 def memory_context(context_pack: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """The auditable provenance block: which memory items informed this draft."""
     items = _recall_items(context_pack)
-    return {"provider": config.memory_provider(), "used": bool(items), "items": items}
+    return {"provider": _recall_provider(), "used": bool(items), "items": items}
 
 
 def draft_observation(action: Dict[str, Any],
@@ -84,4 +94,4 @@ def observe_draft(action: Dict[str, Any],
         return mc
     except Exception as exc:  # noqa: BLE001 -- telemetry must never break a draft
         log.warning("observability.observe_draft failed: %s", exc)
-        return {"provider": config.memory_provider(), "used": False, "items": []}
+        return {"provider": _recall_provider(), "used": False, "items": []}

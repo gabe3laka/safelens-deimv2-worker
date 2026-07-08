@@ -441,12 +441,25 @@ ENV CHECKPOINTER_BACKEND="memory"
 # Retrieval memory (approved-example grounding), pluggable MemoryStore seam:
 #  * file (default) -- in-process; durable ONLY when CPU_AGENT_MEMORY_FILE points
 #    at a mounted volume (e.g. /runpod-volume/agentic/approved_examples.json).
-#  * cognee -- planned Phase-2 drop-in (graph+vector), same interface, flag-gated.
+#  * cognee -- Phase-2 graph+vector drop-in, same interface, flag-gated. In STAGE 0
+#    (shadow/read-only) the file store stays authoritative and NO draft output
+#    changes: Cognee is only dual-written and shadow-queried for offline comparison.
 # Only HUMAN-APPROVED drafts are ever stored; memory advises free-text wording only
 # and can never change risk scoring or the approval gate.
 ENV CPU_AGENT_MEMORY_PROVIDER="file"
 ENV CPU_AGENT_MEMORY_FILE=""
 ENV CPU_AGENT_MEMORY_MAX="500"
+# Cognee (Phase 2, Stage 0 = shadow). Only consulted when MEMORY_PROVIDER=cognee.
+# Fully LOCAL: SQLite/LanceDB/Kuzu + local embeddings via Ollama -- no cloud, no
+# network. All optional; defaults keep the shadow inert until Cognee + Ollama exist.
+ENV CPU_AGENT_COGNEE_DATASET="safelens_approved"
+ENV CPU_AGENT_COGNEE_DATA_DIR=""
+ENV CPU_AGENT_COGNEE_LLM_PROVIDER="ollama"
+ENV CPU_AGENT_COGNEE_LLM_MODEL="qwen2.5:7b"
+ENV CPU_AGENT_COGNEE_EMBEDDING_PROVIDER="ollama"
+ENV CPU_AGENT_COGNEE_EMBEDDING_MODEL="nomic-embed-text"
+ENV CPU_AGENT_COGNEE_OLLAMA_URL="http://localhost:11434/v1"
+ENV CPU_AGENT_COGNEE_TIMEOUT_S="5.0"
 ENV CPU_AGENT_LLM_PROVIDER="mock"
 ENV CPU_AGENT_LLM_MODEL="mock"
 # Optional Qwen (TEXT/instruct) agentic drafting provider. Off by default (mock).

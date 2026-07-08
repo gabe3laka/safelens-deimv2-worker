@@ -78,6 +78,49 @@ def memory_max() -> int:
     return max(1, _int("CPU_AGENT_MEMORY_MAX", 500))
 
 
+# -- Cognee (Phase 2, Stage 0 = shadow) ---------------------------------------
+# All LOCAL: SQLite/LanceDB/Kuzu + local embeddings via Ollama. No cloud, no
+# network dependency. Only consulted when CPU_AGENT_MEMORY_PROVIDER=cognee, and
+# even then the file store stays authoritative in Stage 0 (shadow/read-only).
+
+def cognee_dataset() -> str:
+    """Cognee dataset name that scopes approved-example memory."""
+    return os.getenv("CPU_AGENT_COGNEE_DATASET", "safelens_approved").strip() or "safelens_approved"
+
+
+def cognee_data_dir() -> str:
+    """Local dir for Cognee's SQLite/LanceDB/Kuzu stores (empty = Cognee default;
+    set to a mounted volume path for durability). Never a network location."""
+    return os.getenv("CPU_AGENT_COGNEE_DATA_DIR", "").strip()
+
+
+def cognee_llm_provider() -> str:
+    """LLM provider Cognee uses for graph extraction -- local by default."""
+    return os.getenv("CPU_AGENT_COGNEE_LLM_PROVIDER", "ollama").strip().lower()
+
+
+def cognee_llm_model() -> str:
+    return os.getenv("CPU_AGENT_COGNEE_LLM_MODEL", "qwen2.5:7b").strip()
+
+
+def cognee_embedding_provider() -> str:
+    return os.getenv("CPU_AGENT_COGNEE_EMBEDDING_PROVIDER", "ollama").strip().lower()
+
+
+def cognee_embedding_model() -> str:
+    return os.getenv("CPU_AGENT_COGNEE_EMBEDDING_MODEL", "nomic-embed-text").strip()
+
+
+def cognee_ollama_url() -> str:
+    """Local Ollama OpenAI-compatible endpoint for Cognee's models."""
+    return os.getenv("CPU_AGENT_COGNEE_OLLAMA_URL", "http://localhost:11434/v1").strip()
+
+
+def cognee_timeout_s() -> float:
+    """Hard cap on any shadow Cognee call so it never delays a draft past budget."""
+    return max(0.5, _float("CPU_AGENT_COGNEE_TIMEOUT_S", 5.0))
+
+
 def checkpointer_backend() -> str:
     return os.getenv("CHECKPOINTER_BACKEND", "memory").strip().lower()
 
@@ -142,6 +185,8 @@ def snapshot() -> Dict[str, Any]:
         "checkpointer_backend": checkpointer_backend(),
         "memory_provider": memory_provider(),
         "memory_file_set": bool(memory_file()),
+        "cognee_dataset": cognee_dataset() if memory_provider() == "cognee" else None,
+        "cognee_local_only": True,  # Stage 0: no cloud, no network dependency
         "llm_provider": llm_provider(),
         "llm_model": llm_model(),
         "llm_base_url_set": bool(llm_base_url()),

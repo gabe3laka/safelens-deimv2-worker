@@ -123,9 +123,10 @@ only after. `agentic_cpu/memory/` stores **human-approved** drafts only (written
 wording a competent person already accepted. It sits behind a pluggable
 `MemoryStore` seam (`memory/base.py`): the default `file` store (`memory/file_store.py`,
 in-process with optional atomic JSON persistence via `CPU_AGENT_MEMORY_FILE`) is
-selected by `CPU_AGENT_MEMORY_PROVIDER=file`. A future `cognee` graph+vector store
-drops into the same interface with **zero pipeline changes** and the same
-failure-safe fallback (store down → no examples → deterministic draft).
+selected by `CPU_AGENT_MEMORY_PROVIDER=file`. The `cognee` graph+vector store drops
+into the same interface with **zero pipeline changes** and the same failure-safe
+fallback (store down → no examples → deterministic draft); see *Cognee memory
+(Stage 0 = shadow)* below.
 
 ### Observability + evaluation (debuggable memory)
 
@@ -148,6 +149,36 @@ the map deliberately. `agentic_cpu/adapters/sms_presets.py` carries illustrative
 draft and surfaces which required SMS fields the current draft can and cannot fill
 (informing whether real filing is an API push or an export); the first real pilot
 target becomes its own confirmed preset.
+
+### Cognee memory (Phase 2, Stage 0 = shadow)
+
+`CPU_AGENT_MEMORY_PROVIDER=cognee` selects the Cognee graph+vector memory — but in
+**Stage 0 this is a shadow / read-only overlay that changes NO draft output.** The
+registry returns a `ShadowMemoryStore` wrapping `primary=file` + `shadow=cognee`
+(`memory/shadow_store.py`, `memory/cognee_store.py`):
+
+- **File stays authoritative.** `recall()` returns the file store's results
+  verbatim; Cognee is queried only to **log what it *would* have recalled**
+  (`shadow_recall` — memory ids + scores) for offline comparison. A poisoned Cognee
+  recall can never reach the context pack.
+- **Dual-write.** On `approvals.execute(approved=true)` the approved draft is
+  written to the file store **and** shadow-written to Cognee (`shadow_write`).
+- **Truthful provenance.** `memory_context.provider` reports the provider that
+  actually served recall, so it stays `file` in Stage 0 — the draft never claims
+  Cognee shaped it. (`registry.active_provider()`.)
+- **Fully local, failure-safe, bounded.** Cognee runs on local stores
+  (SQLite/LanceDB/Kuzu) with local embeddings via Ollama — **no cloud, no network**.
+  Cognee is lazy-imported, so the suite runs with it absent; if Cognee is
+  missing/down/slow/erroring the shadow is silently inert (`health()=false`,
+  `recall()=[]`, writes no-op) and every call is capped by `CPU_AGENT_COGNEE_TIMEOUT_S`
+  so it can never delay a draft. **Only human-approved** actions are ever written.
+
+Env (all optional; defaults keep the shadow inert until Cognee + Ollama exist):
+`CPU_AGENT_COGNEE_DATASET`, `CPU_AGENT_COGNEE_DATA_DIR` (empty = Cognee default;
+set to a mounted volume for durability), `CPU_AGENT_COGNEE_LLM_PROVIDER`/`_MODEL`,
+`CPU_AGENT_COGNEE_EMBEDDING_PROVIDER`/`_MODEL`, `CPU_AGENT_COGNEE_OLLAMA_URL`,
+`CPU_AGENT_COGNEE_TIMEOUT_S`. Later stages (recall-into-context, curated facts,
+improve/forget, default) are **not** in this change.
 
 ### Reviewer checklist (before approval)
 

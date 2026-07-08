@@ -71,7 +71,9 @@ def test_default_provider_is_file_and_conforms():
 
 
 def test_unknown_provider_falls_back_to_file(monkeypatch):
-    monkeypatch.setenv("CPU_AGENT_MEMORY_PROVIDER", "cognee")
+    # a genuinely unknown provider falls back to the file store (cognee is now a
+    # real provider -- its Stage 0 shadow behavior is covered in test_cognee_shadow)
+    monkeypatch.setenv("CPU_AGENT_MEMORY_PROVIDER", "totally_unknown")
     reset_store()
     store = get_store()
     assert isinstance(store, FileMemoryStore)      # graceful fallback, no crash
