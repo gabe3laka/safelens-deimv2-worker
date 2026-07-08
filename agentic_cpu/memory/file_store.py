@@ -77,6 +77,8 @@ def extract_free_text(action: Dict[str, Any]) -> Dict[str, Any]:
 class FileMemoryStore:
     """Default MemoryStore: in-process deque + optional atomic JSON persistence."""
 
+    provider_name = "file"  # identifies which provider actually serves recall
+
     def __init__(self, path: Optional[str] = None, maxlen: int = 500):
         self._path = path or None
         self._maxlen = max(1, int(maxlen))

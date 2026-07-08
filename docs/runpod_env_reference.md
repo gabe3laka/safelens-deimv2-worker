@@ -114,9 +114,17 @@ New `detect` log fields: `primary_risk_focus_cache_size`,
 | `CPU_AGENT_REQUIRE_APPROVAL` | `true` | serious actions require explicit approval to execute |
 | `CPU_AGENT_ACTION_LOG_BACKEND` | `memory` | `memory` (not durable) \| `postgres` \| `supabase` |
 | `CHECKPOINTER_BACKEND` | `memory` | graph/checkpoint state backend (`memory` not durable) |
-| `CPU_AGENT_MEMORY_PROVIDER` | `file` | approved-example retrieval memory: `file` (default) \| `cognee` (planned) |
+| `CPU_AGENT_MEMORY_PROVIDER` | `file` | approved-example retrieval memory: `file` (default) \| `cognee` (Stage 0 = shadow; file stays authoritative, no output change) |
 | `CPU_AGENT_MEMORY_FILE` | _(empty)_ | JSON path for the `file` store; durable only on a mounted volume (empty = in-process, not durable) |
 | `CPU_AGENT_MEMORY_MAX` | `500` | max approved examples retained by the `file` store |
+| `CPU_AGENT_COGNEE_DATASET` | `safelens_approved` | Cognee dataset name (only used when provider `cognee`) |
+| `CPU_AGENT_COGNEE_DATA_DIR` | _(empty)_ | local dir for Cognee SQLite/LanceDB/Kuzu; durable on a mounted volume (empty = Cognee default). Never a network location |
+| `CPU_AGENT_COGNEE_LLM_PROVIDER` | `ollama` | LLM provider Cognee uses for graph extraction (local) |
+| `CPU_AGENT_COGNEE_LLM_MODEL` | `qwen2.5:7b` | local model id for Cognee graph extraction |
+| `CPU_AGENT_COGNEE_EMBEDDING_PROVIDER` | `ollama` | embedding provider (local) |
+| `CPU_AGENT_COGNEE_EMBEDDING_MODEL` | `nomic-embed-text` | local embedding model id |
+| `CPU_AGENT_COGNEE_OLLAMA_URL` | `http://localhost:11434/v1` | local Ollama OpenAI-compatible endpoint (no cloud) |
+| `CPU_AGENT_COGNEE_TIMEOUT_S` | `5.0` | hard cap on any shadow Cognee call so it never delays a draft |
 | `CPU_AGENT_LLM_PROVIDER` | `mock` | `mock` \| `qwen` \| `openai` \| `azure-openai` \| `anthropic` |
 | `CPU_AGENT_LLM_MODEL` | `mock` | model id for a real provider (e.g. `qwen2.5-7b-instruct`) |
 | `CPU_AGENT_LLM_BASE_URL` | _(empty)_ | OpenAI-compatible base URL for `qwen` (vLLM/Ollama/RunPod/LM Studio), e.g. `http://.../v1` |

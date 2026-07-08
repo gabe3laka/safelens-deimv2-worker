@@ -28,7 +28,8 @@ from agentic_cpu.tools import (vision_tools, document_tools, risk_tools,
     audit_tools, capa_tools, training_tools, llm_rewrite_tools)
 from agentic_cpu.context import context_builder
 from agentic_cpu.adapters import sms_formatter, sms_presets
-from agentic_cpu.memory import approved_examples, base, file_store, registry, get_store
+from agentic_cpu.memory import (approved_examples, base, file_store, registry,
+    cognee_store, shadow_store, get_store, active_provider)
 from agentic_cpu.knowledge import standards_tools, coverage_report
 from agentic_cpu import observability
 from agentic_cpu.eval import run_eval
@@ -37,6 +38,8 @@ standards_tools.lookup_references("person_forklift_proximity")
 context_builder.build_context_pack({{"detection_context": {{}}, "company_profile": {{}}}},
     "risk_assessment_approve")
 get_store()
+active_provider()
+cognee_store.CogneeMemoryStore()   # construction must not import cognee (lazy)
 run_eval.run()
 coverage_report.coverage()
 sms_presets.list_presets()

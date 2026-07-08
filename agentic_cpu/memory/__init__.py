@@ -15,6 +15,6 @@ from __future__ import annotations
 
 from . import approved_examples
 from .base import MemoryStore
-from .registry import get_store, reset_store
+from .registry import active_provider, get_store, reset_store
 
-__all__ = ["approved_examples", "MemoryStore", "get_store", "reset_store"]
+__all__ = ["approved_examples", "MemoryStore", "get_store", "reset_store", "active_provider"]
