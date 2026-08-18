@@ -15,11 +15,13 @@ Design / safety rules (hard):
   * Privacy: when PRIVACY_BLUR_ENABLED, the frame is blurred (persons) before it
     is ever passed to the model. No un-blurred frame reaches the VLM.
 
-Modes (REASONER_MODE): gemini (default) | mock | disabled.
-`mock` lets the app integrate the full contract on CPU with no weights.
-`qwen_vl` and `deepseek_vl2` are no longer supported; they degrade to
-reasoner_status="unavailable" with a clear error message -- no transformers or
-weights are ever loaded for these modes.
+Modes (REASONER_MODE): gemini (default) | cosmos | mock | disabled.
+`cosmos` targets an NVIDIA Cosmos Reason model on a SEPARATE OpenAI-compatible
+vLLM endpoint (risk/cosmos_reasoner.py) -- same box-decision prompt/schema and
+pipeline as Gemini, flipped by env only. `mock` lets the app integrate the full
+contract on CPU with no weights. `qwen_vl` and `deepseek_vl2` are no longer
+supported; they degrade to reasoner_status="unavailable" with a clear error
+message -- no transformers or weights are ever loaded for these modes.
 """
 
 from __future__ import annotations
@@ -37,7 +39,7 @@ from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 
 from pydantic import ValidationError
 
-from . import controls, gemini_reasoner, primary_risk_focus, privacy, semantic_memory
+from . import controls, cosmos_reasoner, gemini_reasoner, primary_risk_focus, privacy, semantic_memory
 from .gemini_reasoner import GeminiBoxDecisionResponse
 from .reason_schema import ReasonRequest, ReasonResponse, VlmRisk
 
@@ -60,6 +62,8 @@ def _model_id() -> str:
     m = mode()
     if m == "gemini":
         return gemini_reasoner.model_id()
+    if m == "cosmos":
+        return cosmos_reasoner.model_id()
     if m == "mock":
         return "mock"
     if m == "disabled":
@@ -182,6 +186,10 @@ def reset() -> None:
         _LAST_STATUS.update(status="idle", ts=0)
     global _ADAPTER_STATE
     _ADAPTER_STATE = {}
+    try:
+        cosmos_reasoner.reset_probe_cache()
+    except Exception:  # noqa: BLE001 -- reset must never raise
+        pass
 
 
 # -- public: non-blocking trigger used by /detect -----------------------------
@@ -340,6 +348,8 @@ def reason_sync(payload: Any) -> Dict[str, Any]:
             resp = _mock_reason(req)
         elif m == "gemini":
             resp = _gemini_reason(req)
+        elif m == "cosmos":
+            resp = _cosmos_reason(req)
         elif m == "disabled":
             resp = ReasonResponse(reasoner_status="disabled", **base)
         else:
@@ -450,6 +460,15 @@ def _provider(name: str) -> _ReasonerProvider:
             max_box_candidates=gemini_reasoner.max_box_candidates,
             unavailable_exc=gemini_reasoner.GeminiUnavailableError,
             unavailable_error_prefix="gemini 503",
+        )
+    if name == "cosmos":
+        return _ReasonerProvider(
+            name="cosmos",
+            display="Cosmos",
+            model_id=cosmos_reasoner.model_id,
+            max_box_candidates=cosmos_reasoner.max_box_candidates,
+            unavailable_exc=cosmos_reasoner.CosmosUnavailableError,
+            unavailable_error_prefix="cosmos unavailable",
         )
     raise KeyError(f"no box-decision provider for mode {name!r}")
 
@@ -746,6 +765,10 @@ def _gemini_reason(req: ReasonRequest) -> ReasonResponse:
     return _box_decision_reason(req, _provider("gemini"))
 
 
+def _cosmos_reason(req: ReasonRequest) -> ReasonResponse:
+    return _box_decision_reason(req, _provider("cosmos"))
+
+
 def _box_decision_reason(req: ReasonRequest, provider: _ReasonerProvider, *,
                          apply_side_effects: bool = True) -> ReasonResponse:
     """Provider-parameterized body of the box-decision pipeline.
@@ -927,14 +950,21 @@ def _get_adapter(m: str) -> Dict[str, Any]:
             return st
     st = _build_adapter(m)
     with _LOCK:
-        _ADAPTER_STATE[m] = st
+        # An unavailable COSMOS adapter is not cached: the endpoint may still be
+        # cold-starting on RunPod, and cosmos_reasoner throttles its own probe
+        # (COSMOS_PROBE_TTL_MS), so rebuilding is cheap and self-healing.
+        # Gemini caching semantics are unchanged.
+        if not (m == "cosmos" and not st.get("available")):
+            _ADAPTER_STATE[m] = st
     return st
 
 
 def _build_adapter(m: str) -> Dict[str, Any]:
-    """Build the adapter for the given mode. Gemini only; other modes are unavailable."""
+    """Build the adapter for the given mode. Gemini + Cosmos; other modes are unavailable."""
     if m == "gemini":
         return gemini_reasoner.build_adapter()
+    if m == "cosmos":
+        return cosmos_reasoner.build_adapter()
     return {
         "available": False,
         "error": f"REASONER_MODE={m} is not available in live vision reasoner",
@@ -976,15 +1006,17 @@ def generate_json(prompt: str, *, frame_b64: Optional[str] = None,
 
 
 def adapter_available() -> bool:
-    """True when the Gemini adapter is loaded and available.
+    """True when the live box-decision adapter (Gemini or Cosmos) is available.
 
-    Returns False in mock/disabled modes and when GEMINI_API_KEY is missing.
+    Returns False in mock/disabled modes, when GEMINI_API_KEY is missing
+    (gemini), or when the Cosmos endpoint is unset/unreachable (cosmos).
     Never raises.
     """
-    if not enabled() or mode() != "gemini":
+    m = mode()
+    if not enabled() or m not in ("gemini", "cosmos"):
         return False
     try:
-        return bool(_get_adapter("gemini").get("available"))
+        return bool(_get_adapter(m).get("available"))
     except Exception:  # noqa: BLE001
         return False
 
@@ -996,11 +1028,17 @@ def status_snapshot() -> Dict[str, Any]:
         active = len(_CACHE)
         last = dict(_LAST_STATUS)
     m = mode()
+    if m == "gemini":
+        backend = "google_genai"
+    elif m == "cosmos":
+        backend = "openai_compatible"
+    else:
+        backend = m
     snap: Dict[str, Any] = {
         "enabled": enabled(),
         "mode": m,
         "model_id": _model_id(),
-        "serve_backend": "google_genai" if m == "gemini" else m,
+        "serve_backend": backend,
         "trigger_level": trigger_level(),
         "min_interval_ms": _min_interval_ms(),
         "timeout_ms": _timeout_ms(),
@@ -1016,6 +1054,14 @@ def status_snapshot() -> Dict[str, Any]:
             "gemini_max_output_tokens": cfg["max_output_tokens"],
             "gemini_temperature": cfg["temperature"],
             "gemini_max_detected_labels": cfg["max_detected_labels"],
+        })
+    elif m == "cosmos":
+        cfg = cosmos_reasoner.config()
+        snap.update({
+            "cosmos_base_url_set": cfg["base_url_set"],
+            "cosmos_max_output_tokens": cfg["max_output_tokens"],
+            "cosmos_temperature": cfg["temperature"],
+            "cosmos_http_timeout_ms": cfg["http_timeout_ms"],
         })
     return snap
 
