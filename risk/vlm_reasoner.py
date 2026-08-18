@@ -75,14 +75,31 @@ def trigger_level() -> str:
     return os.getenv("REASONER_TRIGGER_LEVEL", "YELLOW").strip().upper()
 
 
-def _min_interval_ms() -> int:
+def _min_interval_ms(m: Optional[str] = None) -> int:
+    """Per-session trigger throttle, mode-aware. Cosmos is slower (~1-3s), so it
+    gets its own pacing knob (COSMOS_REASONER_MIN_INTERVAL_MS, default 3500) and
+    never queues requests faster than they complete; every other mode keeps
+    REASONER_MIN_INTERVAL_MS with its historical 1500 default."""
+    if (m if m is not None else mode()) == "cosmos":
+        try:
+            return int(os.getenv("COSMOS_REASONER_MIN_INTERVAL_MS", "3500"))
+        except (TypeError, ValueError):
+            return 3500
     try:
         return int(os.getenv("REASONER_MIN_INTERVAL_MS", "1500"))
     except (TypeError, ValueError):
         return 1500
 
 
-def _timeout_ms() -> int:
+def _timeout_ms(m: Optional[str] = None) -> int:
+    """Hard reasoner budget, mode-aware. Cosmos uses COSMOS_REASONER_TIMEOUT_MS
+    (default 4000, expected 1-3s generations); every other mode keeps
+    REASONER_TIMEOUT_MS with its historical 2500 default."""
+    if (m if m is not None else mode()) == "cosmos":
+        try:
+            return int(os.getenv("COSMOS_REASONER_TIMEOUT_MS", "4000"))
+        except (TypeError, ValueError):
+            return 4000
     try:
         return int(os.getenv("REASONER_TIMEOUT_MS", "2500"))
     except (TypeError, ValueError):
