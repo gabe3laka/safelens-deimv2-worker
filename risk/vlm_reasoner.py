@@ -15,11 +15,13 @@ Design / safety rules (hard):
   * Privacy: when PRIVACY_BLUR_ENABLED, the frame is blurred (persons) before it
     is ever passed to the model. No un-blurred frame reaches the VLM.
 
-Modes (REASONER_MODE): gemini (default) | mock | disabled.
-`mock` lets the app integrate the full contract on CPU with no weights.
-`qwen_vl` and `deepseek_vl2` are no longer supported; they degrade to
-reasoner_status="unavailable" with a clear error message -- no transformers or
-weights are ever loaded for these modes.
+Modes (REASONER_MODE): gemini (default) | cosmos | mock | disabled.
+`cosmos` targets an NVIDIA Cosmos Reason model on a SEPARATE OpenAI-compatible
+vLLM endpoint (risk/cosmos_reasoner.py) -- same box-decision prompt/schema and
+pipeline as Gemini, flipped by env only. `mock` lets the app integrate the full
+contract on CPU with no weights. `qwen_vl` and `deepseek_vl2` are no longer
+supported; they degrade to reasoner_status="unavailable" with a clear error
+message -- no transformers or weights are ever loaded for these modes.
 """
 
 from __future__ import annotations
@@ -33,11 +35,11 @@ import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 
 from pydantic import ValidationError
 
-from . import controls, gemini_reasoner, primary_risk_focus, privacy, semantic_memory
+from . import controls, cosmos_reasoner, gemini_reasoner, primary_risk_focus, privacy, semantic_memory
 from .gemini_reasoner import GeminiBoxDecisionResponse
 from .reason_schema import ReasonRequest, ReasonResponse, VlmRisk
 
@@ -60,6 +62,8 @@ def _model_id() -> str:
     m = mode()
     if m == "gemini":
         return gemini_reasoner.model_id()
+    if m == "cosmos":
+        return cosmos_reasoner.model_id()
     if m == "mock":
         return "mock"
     if m == "disabled":
@@ -67,18 +71,46 @@ def _model_id() -> str:
     return "unknown"
 
 
+def shadow_mode() -> str:
+    """REASONER_SHADOW: "" (off, the default) or "cosmos".
+
+    When set to "cosmos" while REASONER_MODE=gemini, every live Gemini reason
+    also fires a fire-and-forget Cosmos run on the SAME request; the results,
+    latencies, and a scene_risks diff are logged (reasoner_shadow_compare) and
+    the live path returns ONLY the Gemini result. Used to validate Cosmos hazard
+    recall on real frames before flipping REASONER_MODE."""
+    return os.getenv("REASONER_SHADOW", "").strip().lower()
+
+
 def trigger_level() -> str:
     return os.getenv("REASONER_TRIGGER_LEVEL", "YELLOW").strip().upper()
 
 
-def _min_interval_ms() -> int:
+def _min_interval_ms(m: Optional[str] = None) -> int:
+    """Per-session trigger throttle, mode-aware. Cosmos is slower (~1-3s), so it
+    gets its own pacing knob (COSMOS_REASONER_MIN_INTERVAL_MS, default 3500) and
+    never queues requests faster than they complete; every other mode keeps
+    REASONER_MIN_INTERVAL_MS with its historical 1500 default."""
+    if (m if m is not None else mode()) == "cosmos":
+        try:
+            return int(os.getenv("COSMOS_REASONER_MIN_INTERVAL_MS", "3500"))
+        except (TypeError, ValueError):
+            return 3500
     try:
         return int(os.getenv("REASONER_MIN_INTERVAL_MS", "1500"))
     except (TypeError, ValueError):
         return 1500
 
 
-def _timeout_ms() -> int:
+def _timeout_ms(m: Optional[str] = None) -> int:
+    """Hard reasoner budget, mode-aware. Cosmos uses COSMOS_REASONER_TIMEOUT_MS
+    (default 4000, expected 1-3s generations); every other mode keeps
+    REASONER_TIMEOUT_MS with its historical 2500 default."""
+    if (m if m is not None else mode()) == "cosmos":
+        try:
+            return int(os.getenv("COSMOS_REASONER_TIMEOUT_MS", "4000"))
+        except (TypeError, ValueError):
+            return 4000
     try:
         return int(os.getenv("REASONER_TIMEOUT_MS", "2500"))
     except (TypeError, ValueError):
@@ -128,6 +160,12 @@ _INFLIGHT: set = set()
 _LAST_STATUS: Dict[str, Any] = {"status": "idle", "ts": 0}
 _EXECUTOR: Optional[ThreadPoolExecutor] = None
 _ADAPTER_STATE: Dict[str, Any] = {}         # mode -> built adapter dict
+# Shadow-compare state: single-flight + cosmos-paced, so a slow shadow endpoint
+# can never pile up threads. `thread` is kept only so tests can join it.
+_SHADOW_STATE: Dict[str, Any] = {
+    "inflight": False, "last_ms": 0, "runs": 0, "failures": 0,
+    "last": {}, "thread": None,
+}
 
 # Failure statuses that should not overwrite a previously successful cached result.
 _TERMINAL_FAILURES: frozenset = frozenset(
@@ -180,8 +218,14 @@ def reset() -> None:
         _LAST_ERROR_MS.clear()
         _INFLIGHT.clear()
         _LAST_STATUS.update(status="idle", ts=0)
+        _SHADOW_STATE.update(inflight=False, last_ms=0, runs=0, failures=0,
+                             last={}, thread=None)
     global _ADAPTER_STATE
     _ADAPTER_STATE = {}
+    try:
+        cosmos_reasoner.reset_probe_cache()
+    except Exception:  # noqa: BLE001 -- reset must never raise
+        pass
 
 
 # -- public: non-blocking trigger used by /detect -----------------------------
@@ -340,6 +384,8 @@ def reason_sync(payload: Any) -> Dict[str, Any]:
             resp = _mock_reason(req)
         elif m == "gemini":
             resp = _gemini_reason(req)
+        elif m == "cosmos":
+            resp = _cosmos_reason(req)
         elif m == "disabled":
             resp = ReasonResponse(reasoner_status="disabled", **base)
         else:
@@ -350,6 +396,12 @@ def reason_sync(payload: Any) -> Dict[str, Any]:
     except Exception as exc:  # noqa: BLE001
         log.warning("vlm: reason failed: %s", exc)
         resp = ReasonResponse(reasoner_status="error", error=f"{type(exc).__name__}: {exc}")
+
+    # Shadow compare (REASONER_SHADOW=cosmos): fire-and-forget on a daemon
+    # thread with zero added latency; the live Gemini result below is returned
+    # untouched and a shadow failure can never reach this request path.
+    if m == "gemini" and shadow_mode() == "cosmos":
+        _maybe_launch_shadow(req, resp, t0)
 
     for k, v in base.items():
         setattr(resp, k, getattr(resp, k, None) or v)
@@ -417,10 +469,51 @@ def _mock_reason(req: ReasonRequest) -> ReasonResponse:
                           scene_summary=summary, risks=risks)
 
 
-# -- Gemini vision reasoner ---------------------------------------------------
+# -- box-decision vision reasoner (provider-parameterized) --------------------
 
-# Short letter IDs assigned to YOLO box candidates for Gemini
+# Short letter IDs assigned to YOLO box candidates for the reasoner
 _BOX_LABELS = list("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+
+
+class _ReasonerProvider(NamedTuple):
+    """Everything the shared box-decision pipeline needs from a VLM provider.
+
+    One code path, N providers: candidate selection, anchors, privacy blur,
+    annotated-frame rendering, the prompt, JSON extraction, and the response
+    mapping are shared; only these hooks differ per provider.
+    """
+
+    name: str                       # mode key; also risk_id prefix + memory `source` stamp
+    display: str                    # human-readable name used in error text
+    model_id: Callable[[], str]
+    max_box_candidates: Callable[[], int]
+    # exception type mapped to reasoner_status="unavailable"
+    unavailable_exc: "type[BaseException]"
+    unavailable_error_prefix: str   # e.g. "gemini 503"
+
+
+def _provider(name: str) -> _ReasonerProvider:
+    """Return the provider hooks for a box-decision mode. Raises KeyError for
+    modes that have no box-decision provider (callers dispatch before this)."""
+    if name == "gemini":
+        return _ReasonerProvider(
+            name="gemini",
+            display="Gemini",
+            model_id=gemini_reasoner.model_id,
+            max_box_candidates=gemini_reasoner.max_box_candidates,
+            unavailable_exc=gemini_reasoner.GeminiUnavailableError,
+            unavailable_error_prefix="gemini 503",
+        )
+    if name == "cosmos":
+        return _ReasonerProvider(
+            name="cosmos",
+            display="Cosmos",
+            model_id=cosmos_reasoner.model_id,
+            max_box_candidates=cosmos_reasoner.max_box_candidates,
+            unavailable_exc=cosmos_reasoner.CosmosUnavailableError,
+            unavailable_error_prefix="cosmos unavailable",
+        )
+    raise KeyError(f"no box-decision provider for mode {name!r}")
 
 
 def _select_candidate_entities(
@@ -589,8 +682,20 @@ def _gemini_data_to_reason_response(
     data: Dict[str, Any],
     req: ReasonRequest,
     anchors: List[Dict[str, str]],
+    *,
+    model_id: Optional[str] = None,
+    provider_name: str = "gemini",
+    apply_side_effects: bool = True,
 ) -> ReasonResponse:
-    """Map GeminiBoxDecisionResponse data → ReasonResponse via anchor lookup."""
+    """Map box-decision data (GeminiBoxDecisionResponse shape — shared by all
+    providers) → ReasonResponse via anchor lookup.
+
+    `model_id`/`provider_name` label the output (defaults keep the historical
+    Gemini stamps). `apply_side_effects=False` skips the semantic-memory and
+    primary-risk-focus writes — required for shadow comparisons, which must
+    never mutate live per-session state.
+    """
+    reasoner_model_id = model_id if model_id is not None else gemini_reasoner.model_id()
     gem = GeminiBoxDecisionResponse.model_validate(data)
 
     # Build box_id → anchor mapping for entity resolution.
@@ -619,9 +724,10 @@ def _gemini_data_to_reason_response(
     risks: List[VlmRisk] = []
     frame_or_session = req.frame_id or req.session_id or "frame"
     for i, bd in enumerate(gem.box_updates):
-        # Silently skip any box_id Gemini hallucinated outside our anchor set.
+        # Silently skip any box_id the model hallucinated outside our anchor set.
         if bd.box_id not in valid_box_ids:
-            log.debug("gemini: unknown box_id=%r skipped (valid=%s)", bd.box_id, sorted(valid_box_ids))
+            log.debug("%s: unknown box_id=%r skipped (valid=%s)",
+                      provider_name, bd.box_id, sorted(valid_box_ids))
             continue
         anchor = box_id_to_anchor[bd.box_id]
         evaluated = matrix.evaluate(bd.severity, bd.likelihood)
@@ -630,7 +736,7 @@ def _gemini_data_to_reason_response(
         risk_state = "active" if level in ("YELLOW", "ORANGE", "RED") else "latent"
         evidence = [bd.evidence_code] if bd.evidence_code else []
         risks.append(VlmRisk(
-            risk_id=f"gemini_{frame_or_session}_{i}",
+            risk_id=f"{provider_name}_{frame_or_session}_{i}",
             hazard_type=bd.hazard_type,
             risk_level=level,
             risk_score=risk_score,
@@ -643,15 +749,16 @@ def _gemini_data_to_reason_response(
             linked_entity_id=anchor["entity_id"],
             confidence=float(bd.confidence or 0.0),
             produced_by="vlm_reasoner",
-            reasoner_model=gemini_reasoner.model_id(),
+            reasoner_model=reasoner_model_id,
             reasoner_status="ok",
             requires_human_review=True,
             should_alert=False,
         ))
 
         # Update semantic memory when a semantic_label is provided and the box
-        # maps to a real known anchor entity.
-        if bd.semantic_label and bd.confidence >= sem_min_conf and req.session_id:
+        # maps to a real known anchor entity. (Skipped for shadow comparisons.)
+        if (apply_side_effects and bd.semantic_label
+                and bd.confidence >= sem_min_conf and req.session_id):
             entity = entity_id_to_entity.get(anchor["entity_id"])
             if entity is not None:
                 semantic_memory.update(
@@ -661,14 +768,16 @@ def _gemini_data_to_reason_response(
                     entity_id=(entity.get("entity_id") or entity.get("id")),
                     semantic_label=bd.semantic_label,
                     confidence=float(bd.confidence or 0.0),
-                    source="gemini",
+                    source=provider_name,
                 )
 
         # Update primary risk focus when risk_role=="primary" and conditions are met.
         # risk_role=="context" -> do not create a primary focus entry.
         # risk_role=="uncertain" or None -> do nothing.
+        # (Skipped for shadow comparisons.)
         if (
-            bd.risk_role == "primary"
+            apply_side_effects
+            and bd.risk_role == "primary"
             and level in ("YELLOW", "ORANGE", "RED")
             and req.session_id
         ):
@@ -681,12 +790,12 @@ def _gemini_data_to_reason_response(
                     confidence=float(bd.confidence or 0.0),
                     track_id=entity.get("track_id"),
                     detection_id=entity.get("detection_id"),
-                    source="gemini",
+                    source=provider_name,
                 )
 
     return ReasonResponse(
         reasoner_status="ok",
-        reasoner_model=gemini_reasoner.model_id(),
+        reasoner_model=reasoner_model_id,
         risks=risks,
         uncertain_items=list(gem.uncertain_box_ids or []),
         session_id=req.session_id,
@@ -696,33 +805,53 @@ def _gemini_data_to_reason_response(
 
 
 def _gemini_reason(req: ReasonRequest) -> ReasonResponse:
-    adapter = _get_adapter("gemini")
+    return _box_decision_reason(req, _provider("gemini"))
+
+
+def _cosmos_reason(req: ReasonRequest) -> ReasonResponse:
+    return _box_decision_reason(req, _provider("cosmos"))
+
+
+def _box_decision_reason(req: ReasonRequest, provider: _ReasonerProvider, *,
+                         apply_side_effects: bool = True) -> ReasonResponse:
+    """Provider-parameterized body of the box-decision pipeline.
+
+    One code path for every provider: candidate selection, anchors, privacy
+    blur, annotated-frame rendering, the shared prompt, JSON extraction, and
+    the ReasonResponse mapping are identical; only adapter["generate"], the
+    model id/labels, and the unavailable-exception type come from `provider`.
+    `apply_side_effects=False` (shadow comparisons) suppresses semantic-memory
+    and primary-risk-focus writes.
+    """
+    adapter = _get_adapter(provider.name)
     if not adapter["available"]:
         return ReasonResponse(reasoner_status="unavailable",
-                              error=adapter.get("error", "Gemini adapter unavailable"))
+                              error=adapter.get("error", f"{provider.display} adapter unavailable"))
 
     # Select candidate boxes (priority-ordered, capped).
-    limit = gemini_reasoner.max_box_candidates()
+    limit = provider.max_box_candidates()
     candidates = _select_candidate_entities(req.entities or [], req.deterministic_risks or [], limit)
     anchors = _build_box_decision_anchors(candidates)
 
     # Build base frame (decoded + blurred for privacy).
     base_image = _decode_blurred(req)
 
-    # Render annotated frame with A/B/C box labels for Gemini.
+    # Render annotated frame with A/B/C box labels for the model.
     annotated_image = _render_annotated_reasoner_frame(base_image, candidates, anchors)
 
-    prompt = _build_gemini_prompt(req, anchors)
+    prompt = _build_box_decision_prompt(req, anchors)
     try:
-        log.info("gemini_generate_started", extra={"session_id": req.session_id, "frame_id": req.frame_id})
+        log.info("%s_generate_started", provider.name,
+                 extra={"session_id": req.session_id, "frame_id": req.frame_id})
         raw = adapter["generate"](prompt, annotated_image)
-        log.info("gemini_generate_completed", extra={"session_id": req.session_id, "frame_id": req.frame_id})
-    except gemini_reasoner.GeminiUnavailableError as exc:
-        # HTTP 503 from Google API -- service unavailable, not a JSON parse failure.
+        log.info("%s_generate_completed", provider.name,
+                 extra={"session_id": req.session_id, "frame_id": req.frame_id})
+    except provider.unavailable_exc as exc:
+        # Service unavailable (e.g. HTTP 503 / endpoint down), not a JSON parse failure.
         return ReasonResponse(reasoner_status="unavailable",
-                              error=f"gemini 503: {exc}")
+                              error=f"{provider.unavailable_error_prefix}: {exc}")
     except Exception as exc:  # noqa: BLE001
-        return ReasonResponse(reasoner_status="error", error=f"gemini generate: {exc}")
+        return ReasonResponse(reasoner_status="error", error=f"{provider.name} generate: {exc}")
     try:
         # Adapter may return a pre-validated dict (GeminiBoxDecisionResponse.model_dump())
         # or a raw string for legacy/fallback paths.
@@ -733,23 +862,141 @@ def _gemini_reason(req: ReasonRequest) -> ReasonResponse:
 
         if data is None:
             log.warning(
-                "gemini_json_parse_failed session_id=%s frame_id=%s raw_excerpt=%r",
-                req.session_id, req.frame_id, (raw or "")[:400],
+                "%s_json_parse_failed session_id=%s frame_id=%s raw_excerpt=%r",
+                provider.name, req.session_id, req.frame_id, (raw or "")[:400],
             )
             return ReasonResponse(reasoner_status="json_parse_error",
-                                  error="Gemini did not return valid JSON",
+                                  error=f"{provider.display} did not return valid JSON",
                                   scene_summary="", risks=[], uncertain_items=[])
 
-        return _gemini_data_to_reason_response(data, req, anchors)
+        return _gemini_data_to_reason_response(
+            data, req, anchors,
+            model_id=provider.model_id(),
+            provider_name=provider.name,
+            apply_side_effects=apply_side_effects,
+        )
     except ValidationError as exc:
-        log.warning("gemini_schema_failed", extra={"session_id": req.session_id, "frame_id": req.frame_id})
+        log.warning("%s_schema_failed", provider.name,
+                    extra={"session_id": req.session_id, "frame_id": req.frame_id})
         return ReasonResponse(reasoner_status="schema_error", error=f"schema: {exc}")
     except Exception as exc:  # noqa: BLE001
-        return ReasonResponse(reasoner_status="error", error=f"gemini map: {type(exc).__name__}: {exc}")
+        return ReasonResponse(reasoner_status="error",
+                              error=f"{provider.name} map: {type(exc).__name__}: {exc}")
 
 
-def _build_gemini_prompt(req: ReasonRequest, anchors: List[Dict[str, str]]) -> str:
-    """Build the box-decision prompt.  anchors is the list of {box_id, entity_id, label}."""
+# -- shadow compare (REASONER_SHADOW=cosmos) ----------------------------------
+
+def _maybe_launch_shadow(req: ReasonRequest, live_resp: ReasonResponse, t0: float) -> None:
+    """Fire-and-forget Cosmos shadow run for a completed live Gemini reason.
+
+    Single-flight and paced by the cosmos min-interval so a slow endpoint can
+    never pile up threads. Snapshots the live result before returning; never
+    raises and never blocks -- thread spawn is the only cost on the live path.
+    """
+    claimed = False
+    try:
+        now = _now_ms()
+        with _LOCK:
+            if _SHADOW_STATE["inflight"]:
+                return
+            if (now - _SHADOW_STATE["last_ms"]) < _min_interval_ms("cosmos"):
+                return
+            _SHADOW_STATE["inflight"] = True
+            _SHADOW_STATE["last_ms"] = now
+            claimed = True
+        live = {
+            "status": live_resp.reasoner_status,
+            "latency_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+            "risks": [r.model_dump() for r in live_resp.risks],
+        }
+        t = threading.Thread(target=_shadow_compare, args=(req, live),
+                             name="vlm-shadow-cosmos", daemon=True)
+        with _LOCK:
+            _SHADOW_STATE["thread"] = t
+        t.start()
+    except Exception as exc:  # noqa: BLE001 -- shadow must never break the live path
+        if claimed:
+            with _LOCK:
+                _SHADOW_STATE["inflight"] = False
+        log.warning("vlm: shadow launch failed (swallowed): %s", exc)
+
+
+def _shadow_compare(req: ReasonRequest, live: Dict[str, Any]) -> None:
+    """Run the Cosmos provider on the SAME request with side effects suppressed,
+    then log both results, both latencies, and a scene_risks diff. The live
+    response was already returned to the caller; nothing here can alter it.
+    Never raises (daemon thread)."""
+    t0 = time.perf_counter()
+    status, err = "error", None
+    shadow_risks: List[Dict[str, Any]] = []
+    try:
+        resp = _box_decision_reason(req, _provider("cosmos"), apply_side_effects=False)
+        status, err = resp.reasoner_status, resp.error
+        shadow_risks = [r.model_dump() for r in resp.risks]
+    except Exception as exc:  # noqa: BLE001 -- shadow failures are swallowed
+        err = f"{type(exc).__name__}: {exc}"
+    latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    try:
+        payload = {
+            "event": "reasoner_shadow_compare",
+            "session_id": req.session_id,
+            "frame_id": req.frame_id,
+            "live_provider": "gemini",
+            "live_model": gemini_reasoner.model_id(),
+            "live_status": live.get("status"),
+            "live_latency_ms": live.get("latency_ms"),
+            "shadow_provider": "cosmos",
+            "shadow_model": cosmos_reasoner.model_id(),
+            "shadow_status": status,
+            "shadow_latency_ms": latency_ms,
+            "shadow_error": (str(err)[:200] if err else None),
+            "scene_risks_diff": _scene_risks_diff(live.get("risks") or [], shadow_risks),
+        }
+        log.info("reasoner_shadow_compare %s", json.dumps(payload, default=str))
+        with _LOCK:
+            _SHADOW_STATE["runs"] += 1
+            if status != "ok":
+                _SHADOW_STATE["failures"] += 1
+            _SHADOW_STATE["last"] = {"status": status, "latency_ms": latency_ms,
+                                     "ts": _now_ms()}
+    except Exception as exc:  # noqa: BLE001
+        log.warning("vlm: shadow compare logging failed (swallowed): %s", exc)
+    finally:
+        with _LOCK:
+            _SHADOW_STATE["inflight"] = False
+
+
+def _scene_risks_diff(live_risks: List[Dict[str, Any]],
+                      shadow_risks: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Compact recall-oriented diff of two draft risk lists, keyed by
+    (hazard_type, linked_entity_id): hazards only one side flagged, plus boxes
+    both flagged where the assigned risk level disagrees."""
+    def _key(r: Dict[str, Any]) -> Tuple[str, str]:
+        return (str(r.get("hazard_type")), str(r.get("linked_entity_id")))
+
+    live_map = {_key(r): r for r in live_risks if isinstance(r, dict)}
+    shadow_map = {_key(r): r for r in shadow_risks if isinstance(r, dict)}
+    both = live_map.keys() & shadow_map.keys()
+    return {
+        "live_count": len(live_risks),
+        "shadow_count": len(shadow_risks),
+        "match_count": len(both),
+        "only_live": sorted("%s@%s" % k for k in live_map.keys() - shadow_map.keys()),
+        "only_shadow": sorted("%s@%s" % k for k in shadow_map.keys() - live_map.keys()),
+        "level_mismatch": sorted(
+            "%s@%s:%s->%s" % (k[0], k[1], live_map[k].get("risk_level"),
+                              shadow_map[k].get("risk_level"))
+            for k in both
+            if live_map[k].get("risk_level") != shadow_map[k].get("risk_level")),
+    }
+
+
+def _build_box_decision_prompt(req: ReasonRequest, anchors: List[Dict[str, str]]) -> str:
+    """Build the box-decision prompt shared by every provider (Gemini, Cosmos).
+
+    anchors is the list of {box_id, entity_id, label}. GeminiBoxDecisionResponse
+    is the shared box-decision schema, not a Gemini-only contract.
+    """
     from .risk_matrix import get_matrix
     from .gemini_reasoner import GeminiBoxDecisionResponse
 
@@ -821,6 +1068,10 @@ def _build_gemini_prompt(req: ReasonRequest, anchors: List[Dict[str, str]]) -> s
     )
 
 
+# Back-compat name (kept for tests + external callers that import it directly).
+_build_gemini_prompt = _build_box_decision_prompt
+
+
 def _decode_blurred(req: ReasonRequest):
     """Decode frame_b64 and blur persons before the model sees it (privacy)."""
     if not req.frame_b64:
@@ -849,14 +1100,21 @@ def _get_adapter(m: str) -> Dict[str, Any]:
             return st
     st = _build_adapter(m)
     with _LOCK:
-        _ADAPTER_STATE[m] = st
+        # An unavailable COSMOS adapter is not cached: the endpoint may still be
+        # cold-starting on RunPod, and cosmos_reasoner throttles its own probe
+        # (COSMOS_PROBE_TTL_MS), so rebuilding is cheap and self-healing.
+        # Gemini caching semantics are unchanged.
+        if not (m == "cosmos" and not st.get("available")):
+            _ADAPTER_STATE[m] = st
     return st
 
 
 def _build_adapter(m: str) -> Dict[str, Any]:
-    """Build the adapter for the given mode. Gemini only; other modes are unavailable."""
+    """Build the adapter for the given mode. Gemini + Cosmos; other modes are unavailable."""
     if m == "gemini":
         return gemini_reasoner.build_adapter()
+    if m == "cosmos":
+        return cosmos_reasoner.build_adapter()
     return {
         "available": False,
         "error": f"REASONER_MODE={m} is not available in live vision reasoner",
@@ -898,15 +1156,17 @@ def generate_json(prompt: str, *, frame_b64: Optional[str] = None,
 
 
 def adapter_available() -> bool:
-    """True when the Gemini adapter is loaded and available.
+    """True when the live box-decision adapter (Gemini or Cosmos) is available.
 
-    Returns False in mock/disabled modes and when GEMINI_API_KEY is missing.
+    Returns False in mock/disabled modes, when GEMINI_API_KEY is missing
+    (gemini), or when the Cosmos endpoint is unset/unreachable (cosmos).
     Never raises.
     """
-    if not enabled() or mode() != "gemini":
+    m = mode()
+    if not enabled() or m not in ("gemini", "cosmos"):
         return False
     try:
-        return bool(_get_adapter("gemini").get("available"))
+        return bool(_get_adapter(m).get("available"))
     except Exception:  # noqa: BLE001
         return False
 
@@ -918,11 +1178,17 @@ def status_snapshot() -> Dict[str, Any]:
         active = len(_CACHE)
         last = dict(_LAST_STATUS)
     m = mode()
+    if m == "gemini":
+        backend = "google_genai"
+    elif m == "cosmos":
+        backend = "openai_compatible"
+    else:
+        backend = m
     snap: Dict[str, Any] = {
         "enabled": enabled(),
         "mode": m,
         "model_id": _model_id(),
-        "serve_backend": "google_genai" if m == "gemini" else m,
+        "serve_backend": backend,
         "trigger_level": trigger_level(),
         "min_interval_ms": _min_interval_ms(),
         "timeout_ms": _timeout_ms(),
@@ -931,13 +1197,29 @@ def status_snapshot() -> Dict[str, Any]:
         "privacy_blur_enabled": privacy.blur_enabled(),
         "active_sessions": active,
         "last_status": last,
+        "shadow": shadow_mode() or "off",
     }
+    if shadow_mode():
+        with _LOCK:
+            snap["shadow_stats"] = {
+                "runs": _SHADOW_STATE["runs"],
+                "failures": _SHADOW_STATE["failures"],
+                "last": dict(_SHADOW_STATE["last"]),
+            }
     if m == "gemini":
         cfg = gemini_reasoner.config()
         snap.update({
             "gemini_max_output_tokens": cfg["max_output_tokens"],
             "gemini_temperature": cfg["temperature"],
             "gemini_max_detected_labels": cfg["max_detected_labels"],
+        })
+    elif m == "cosmos":
+        cfg = cosmos_reasoner.config()
+        snap.update({
+            "cosmos_base_url_set": cfg["base_url_set"],
+            "cosmos_max_output_tokens": cfg["max_output_tokens"],
+            "cosmos_temperature": cfg["temperature"],
+            "cosmos_http_timeout_ms": cfg["http_timeout_ms"],
         })
     return snap
 
