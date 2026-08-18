@@ -71,6 +71,17 @@ def _model_id() -> str:
     return "unknown"
 
 
+def shadow_mode() -> str:
+    """REASONER_SHADOW: "" (off, the default) or "cosmos".
+
+    When set to "cosmos" while REASONER_MODE=gemini, every live Gemini reason
+    also fires a fire-and-forget Cosmos run on the SAME request; the results,
+    latencies, and a scene_risks diff are logged (reasoner_shadow_compare) and
+    the live path returns ONLY the Gemini result. Used to validate Cosmos hazard
+    recall on real frames before flipping REASONER_MODE."""
+    return os.getenv("REASONER_SHADOW", "").strip().lower()
+
+
 def trigger_level() -> str:
     return os.getenv("REASONER_TRIGGER_LEVEL", "YELLOW").strip().upper()
 
@@ -149,6 +160,12 @@ _INFLIGHT: set = set()
 _LAST_STATUS: Dict[str, Any] = {"status": "idle", "ts": 0}
 _EXECUTOR: Optional[ThreadPoolExecutor] = None
 _ADAPTER_STATE: Dict[str, Any] = {}         # mode -> built adapter dict
+# Shadow-compare state: single-flight + cosmos-paced, so a slow shadow endpoint
+# can never pile up threads. `thread` is kept only so tests can join it.
+_SHADOW_STATE: Dict[str, Any] = {
+    "inflight": False, "last_ms": 0, "runs": 0, "failures": 0,
+    "last": {}, "thread": None,
+}
 
 # Failure statuses that should not overwrite a previously successful cached result.
 _TERMINAL_FAILURES: frozenset = frozenset(
@@ -201,6 +218,8 @@ def reset() -> None:
         _LAST_ERROR_MS.clear()
         _INFLIGHT.clear()
         _LAST_STATUS.update(status="idle", ts=0)
+        _SHADOW_STATE.update(inflight=False, last_ms=0, runs=0, failures=0,
+                             last={}, thread=None)
     global _ADAPTER_STATE
     _ADAPTER_STATE = {}
     try:
@@ -377,6 +396,12 @@ def reason_sync(payload: Any) -> Dict[str, Any]:
     except Exception as exc:  # noqa: BLE001
         log.warning("vlm: reason failed: %s", exc)
         resp = ReasonResponse(reasoner_status="error", error=f"{type(exc).__name__}: {exc}")
+
+    # Shadow compare (REASONER_SHADOW=cosmos): fire-and-forget on a daemon
+    # thread with zero added latency; the live Gemini result below is returned
+    # untouched and a shadow failure can never reach this request path.
+    if m == "gemini" and shadow_mode() == "cosmos":
+        _maybe_launch_shadow(req, resp, t0)
 
     for k, v in base.items():
         setattr(resp, k, getattr(resp, k, None) or v)
@@ -858,6 +883,113 @@ def _box_decision_reason(req: ReasonRequest, provider: _ReasonerProvider, *,
                               error=f"{provider.name} map: {type(exc).__name__}: {exc}")
 
 
+# -- shadow compare (REASONER_SHADOW=cosmos) ----------------------------------
+
+def _maybe_launch_shadow(req: ReasonRequest, live_resp: ReasonResponse, t0: float) -> None:
+    """Fire-and-forget Cosmos shadow run for a completed live Gemini reason.
+
+    Single-flight and paced by the cosmos min-interval so a slow endpoint can
+    never pile up threads. Snapshots the live result before returning; never
+    raises and never blocks -- thread spawn is the only cost on the live path.
+    """
+    claimed = False
+    try:
+        now = _now_ms()
+        with _LOCK:
+            if _SHADOW_STATE["inflight"]:
+                return
+            if (now - _SHADOW_STATE["last_ms"]) < _min_interval_ms("cosmos"):
+                return
+            _SHADOW_STATE["inflight"] = True
+            _SHADOW_STATE["last_ms"] = now
+            claimed = True
+        live = {
+            "status": live_resp.reasoner_status,
+            "latency_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+            "risks": [r.model_dump() for r in live_resp.risks],
+        }
+        t = threading.Thread(target=_shadow_compare, args=(req, live),
+                             name="vlm-shadow-cosmos", daemon=True)
+        with _LOCK:
+            _SHADOW_STATE["thread"] = t
+        t.start()
+    except Exception as exc:  # noqa: BLE001 -- shadow must never break the live path
+        if claimed:
+            with _LOCK:
+                _SHADOW_STATE["inflight"] = False
+        log.warning("vlm: shadow launch failed (swallowed): %s", exc)
+
+
+def _shadow_compare(req: ReasonRequest, live: Dict[str, Any]) -> None:
+    """Run the Cosmos provider on the SAME request with side effects suppressed,
+    then log both results, both latencies, and a scene_risks diff. The live
+    response was already returned to the caller; nothing here can alter it.
+    Never raises (daemon thread)."""
+    t0 = time.perf_counter()
+    status, err = "error", None
+    shadow_risks: List[Dict[str, Any]] = []
+    try:
+        resp = _box_decision_reason(req, _provider("cosmos"), apply_side_effects=False)
+        status, err = resp.reasoner_status, resp.error
+        shadow_risks = [r.model_dump() for r in resp.risks]
+    except Exception as exc:  # noqa: BLE001 -- shadow failures are swallowed
+        err = f"{type(exc).__name__}: {exc}"
+    latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    try:
+        payload = {
+            "event": "reasoner_shadow_compare",
+            "session_id": req.session_id,
+            "frame_id": req.frame_id,
+            "live_provider": "gemini",
+            "live_model": gemini_reasoner.model_id(),
+            "live_status": live.get("status"),
+            "live_latency_ms": live.get("latency_ms"),
+            "shadow_provider": "cosmos",
+            "shadow_model": cosmos_reasoner.model_id(),
+            "shadow_status": status,
+            "shadow_latency_ms": latency_ms,
+            "shadow_error": (str(err)[:200] if err else None),
+            "scene_risks_diff": _scene_risks_diff(live.get("risks") or [], shadow_risks),
+        }
+        log.info("reasoner_shadow_compare %s", json.dumps(payload, default=str))
+        with _LOCK:
+            _SHADOW_STATE["runs"] += 1
+            if status != "ok":
+                _SHADOW_STATE["failures"] += 1
+            _SHADOW_STATE["last"] = {"status": status, "latency_ms": latency_ms,
+                                     "ts": _now_ms()}
+    except Exception as exc:  # noqa: BLE001
+        log.warning("vlm: shadow compare logging failed (swallowed): %s", exc)
+    finally:
+        with _LOCK:
+            _SHADOW_STATE["inflight"] = False
+
+
+def _scene_risks_diff(live_risks: List[Dict[str, Any]],
+                      shadow_risks: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Compact recall-oriented diff of two draft risk lists, keyed by
+    (hazard_type, linked_entity_id): hazards only one side flagged, plus boxes
+    both flagged where the assigned risk level disagrees."""
+    def _key(r: Dict[str, Any]) -> Tuple[str, str]:
+        return (str(r.get("hazard_type")), str(r.get("linked_entity_id")))
+
+    live_map = {_key(r): r for r in live_risks if isinstance(r, dict)}
+    shadow_map = {_key(r): r for r in shadow_risks if isinstance(r, dict)}
+    both = live_map.keys() & shadow_map.keys()
+    return {
+        "live_count": len(live_risks),
+        "shadow_count": len(shadow_risks),
+        "match_count": len(both),
+        "only_live": sorted("%s@%s" % k for k in live_map.keys() - shadow_map.keys()),
+        "only_shadow": sorted("%s@%s" % k for k in shadow_map.keys() - live_map.keys()),
+        "level_mismatch": sorted(
+            "%s@%s:%s->%s" % (k[0], k[1], live_map[k].get("risk_level"),
+                              shadow_map[k].get("risk_level"))
+            for k in both
+            if live_map[k].get("risk_level") != shadow_map[k].get("risk_level")),
+    }
+
+
 def _build_box_decision_prompt(req: ReasonRequest, anchors: List[Dict[str, str]]) -> str:
     """Build the box-decision prompt shared by every provider (Gemini, Cosmos).
 
@@ -1064,7 +1196,15 @@ def status_snapshot() -> Dict[str, Any]:
         "privacy_blur_enabled": privacy.blur_enabled(),
         "active_sessions": active,
         "last_status": last,
+        "shadow": shadow_mode() or "off",
     }
+    if shadow_mode():
+        with _LOCK:
+            snap["shadow_stats"] = {
+                "runs": _SHADOW_STATE["runs"],
+                "failures": _SHADOW_STATE["failures"],
+                "last": dict(_SHADOW_STATE["last"]),
+            }
     if m == "gemini":
         cfg = gemini_reasoner.config()
         snap.update({
