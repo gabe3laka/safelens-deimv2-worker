@@ -322,10 +322,24 @@ ENV VALIDATION_MIN_RECALL_CRITICAL="0.90"
 # -- it never becomes the safety authority. The deterministic engine remains the
 # signal. REASONER_MODE=mock gives a CPU, weight-free contract for app integration.
 # GEMINI_API_KEY is intentionally NOT set here (never bake secrets).
-# Supported live modes: gemini | mock | disabled.
+# Supported live modes: gemini | cosmos | mock | disabled.
 # Removed modes (degrade to unavailable): qwen_vl | deepseek_vl2.
 ENV VLM_REASONER_ENABLED="true"
 ENV REASONER_MODE="gemini"
+# Cosmos Reason (REASONER_MODE=cosmos): SAME box-decision pipeline pointed at a
+# SEPARATE Cosmos-Reason2-8B endpoint served by vLLM (OpenAI-compatible) -- HTTP
+# only, no vLLM/transformers/GPU dep in this image. Rollback = REASONER_MODE=
+# gemini + restart (no app/Cloudflare change). COSMOS_BASE_URL/COSMOS_API_KEY
+# are deploy-time only (empty => adapter unavailable, /detect unaffected).
+# Cosmos-only budgets (gemini keeps REASONER_TIMEOUT_MS/REASONER_MIN_INTERVAL_MS):
+ENV COSMOS_MODEL="nvidia/Cosmos-Reason2-8B"
+ENV COSMOS_BASE_URL=""
+ENV COSMOS_REASONER_TIMEOUT_MS="4000"
+ENV COSMOS_REASONER_MIN_INTERVAL_MS="3500"
+# REASONER_SHADOW=cosmos runs Cosmos in parallel with live Gemini and logs a
+# comparison (reasoner_shadow_compare) while returning ONLY the Gemini result --
+# the validation path before any flip. Off by default. See docs/cosmos-runbook.md.
+ENV REASONER_SHADOW=""
 # QWEN_VL_DEEP_* kept as inert future/deep/offline placeholders (not used live).
 ENV QWEN_VL_DEEP_MODEL_ID="Qwen/Qwen2.5-VL-7B-Instruct"
 ENV QWEN_VL_DEEP_ENABLED="false"

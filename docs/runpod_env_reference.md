@@ -35,7 +35,7 @@ to `true` explicitly for live RunPod heartbeat deployments.
 | `GPU_REASONER_MAX_INFLIGHT` | `1` | bounded GPU reasoner slots (drop-if-busy) |
 
 The temporal VLM reuses the `risk.vlm_reasoner` model knobs: `VLM_REASONER_ENABLED`
-(default `true`), `REASONER_MODE` (`gemini`|`mock`|`disabled`; `qwen_vl`/`deepseek_vl2` degrade to `unavailable`),
+(default `true`), `REASONER_MODE` (`gemini`|`cosmos`|`mock`|`disabled`; `qwen_vl`/`deepseek_vl2` degrade to `unavailable`),
 `REASONER_MIN_INTERVAL_MS`, `PRIVACY_BLUR_ENABLED`, etc.
 (see the Dockerfile / `docs/runbook.md`).
 
@@ -62,6 +62,32 @@ The temporal VLM reuses the `risk.vlm_reasoner` model knobs: `VLM_REASONER_ENABL
 | `REASONER_MATCH_CENTER_DIST_MAX` | `0.20` | max normalized center distance for linkage |
 | `REASONER_LINKED_RISK_TTL_MS` | `8000` | linked overlay freshness (operators may lower to `3500` to cut stale yellow carryover) |
 | `REASONER_UNMATCHED_CANDIDATE_TTL_MS` | `5000` | unmatched advisory candidate freshness |
+
+### Cosmos Reason reasoner (switchable Gemini alternative)
+
+`REASONER_MODE=cosmos` points the SAME box-decision pipeline (prompt, schema,
+privacy blur, draft contract) at an NVIDIA Cosmos-Reason2-8B endpoint served by
+vLLM's OpenAI-compatible API on a **separate** pod — HTTP only, no new GPU dep in
+the vision image. Rollback is `REASONER_MODE=gemini` + worker restart (no app or
+Cloudflare change). Full setup, quantization warning (FP8/NVFP4 only — never
+NF4), and the latency/recall benchmark: `docs/cosmos-runbook.md`.
+
+| Env | Default | Meaning |
+| --- | --- | --- |
+| `COSMOS_BASE_URL` | _(empty)_ | OpenAI-compatible base incl. `/v1` (e.g. `https://<pod>-8000.proxy.runpod.net/v1`); empty ⇒ adapter unavailable, `/detect` unaffected |
+| `COSMOS_MODEL` | `nvidia/Cosmos-Reason2-8B` | must match the endpoint's `--served-model-name` |
+| `COSMOS_API_KEY` | _(unset)_ | optional bearer token (endpoint `--api-key`); never baked into the image |
+| `COSMOS_REASONER_TIMEOUT_MS` | `4000` | hard reasoner budget in **cosmos mode only** (gemini keeps `REASONER_TIMEOUT_MS`=2500) |
+| `COSMOS_REASONER_MIN_INTERVAL_MS` | `3500` | per-session pacing in **cosmos mode only** (gemini keeps 1500) |
+| `COSMOS_HTTP_TIMEOUT_MS` | `10000` | inner HTTP bound per chat call (lets shadow mode measure true latency) |
+| `COSMOS_MAX_OUTPUT_TOKENS` | `2048` | headroom for Cosmos chain-of-thought before the JSON answer |
+| `COSMOS_TEMPERATURE` | `0` | deterministic output |
+| `COSMOS_MAX_IMAGE_SIDE` | `512` | pre-processor image resize cap |
+| `COSMOS_MAX_BOX_CANDIDATES` | `8` | max YOLO boxes sent to Cosmos |
+| `COSMOS_REQUEST_RETRIES` | `0` | retries per call (0: a retry would blow the envelope; the trigger loop retries anyway) |
+| `COSMOS_PROBE_TIMEOUT_MS` | `2000` | reachability probe (`GET /v1/models`) budget |
+| `COSMOS_PROBE_TTL_MS` | `15000` | min interval between probes while the endpoint is down (self-heals on cold start) |
+| `REASONER_SHADOW` | _(empty)_ | `cosmos` = run Cosmos in parallel with live Gemini, log `reasoner_shadow_compare` (latencies + scene_risks diff), return ONLY the Gemini result; zero live-path impact |
 
 ## Primary risk focus filtering (shadow-mode by default)
 
