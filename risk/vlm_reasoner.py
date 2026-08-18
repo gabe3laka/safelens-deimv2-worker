@@ -487,7 +487,8 @@ class _ReasonerProvider(NamedTuple):
     display: str                    # human-readable name used in error text
     model_id: Callable[[], str]
     max_box_candidates: Callable[[], int]
-    unavailable_exc: type           # exception type mapped to reasoner_status="unavailable"
+    # exception type mapped to reasoner_status="unavailable"
+    unavailable_exc: "type[BaseException]"
     unavailable_error_prefix: str   # e.g. "gemini 503"
 
 
