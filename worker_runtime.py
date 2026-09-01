@@ -135,6 +135,18 @@ def set_gauge(name: str, value: float, labels: Optional[Dict[str, str]] = None) 
         _GAUGES[_key(name, labels)] = float(value)
 
 
+def get_counter(name: str, labels: Optional[Dict[str, str]] = None, default: float = 0.0) -> float:
+    """Read-only accessor (additive): current counter value or `default`."""
+    with _MLOCK:
+        return float(_COUNTERS.get(_key(name, labels), default))
+
+
+def get_gauge(name: str, labels: Optional[Dict[str, str]] = None, default: float = 0.0) -> float:
+    """Read-only accessor (additive): current gauge value or `default`."""
+    with _MLOCK:
+        return float(_GAUGES.get(_key(name, labels), default))
+
+
 def observe_latency(name: str, ms: float) -> None:
     with _MLOCK:
         dq = _LAT.get(name)

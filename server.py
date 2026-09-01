@@ -1675,6 +1675,26 @@ except Exception as exc:  # noqa: BLE001 -- agent layer must never break server 
     _log_startup("agentic_cpu: registration FAILED -- " + type(exc).__name__ + ": " + str(exc))
     log.warning("agentic_cpu registration failed: %s", exc)
 
+# -- Capture / reconstruction layer (/capture/*) -------------------------------
+#
+# S.I.M.S in-app site/object scanning: capture sessions + server-side
+# reconstruction (COLMAP + open3d) submitted to MultiSet. Additive and OFF by
+# default (RECONSTRUCT_ENABLED=false -> every /capture/* route except
+# /capture/health answers 501 reconstruct_disabled). Own bounded job pool
+# (RECONSTRUCT_MAX_INFLIGHT, a copy of the agentic_cpu design -- nothing
+# shared); jobs wait in queued_waiting_idle while any detect/stream session is
+# live, so monitoring always wins. Reconstruction deps are opt-in at Docker
+# build time (--build-arg INSTALL_RECONSTRUCT=1); the default image is
+# unchanged. Guarded so this layer can never break server boot.
+try:
+    import reconstruct
+    app.include_router(reconstruct.get_router(), prefix="/capture", tags=["reconstruct"])
+    _log_startup("reconstruct: /capture/* routes registered (enabled="
+                 + str(reconstruct.enabled()) + ")")
+except Exception as exc:  # noqa: BLE001 -- capture layer must never break server boot
+    _log_startup("reconstruct: registration FAILED -- " + type(exc).__name__ + ": " + str(exc))
+    log.warning("reconstruct registration failed: %s", exc)
+
 # -- Entrypoint ---------------------------------------------------------------
 
 if __name__ == "__main__":
