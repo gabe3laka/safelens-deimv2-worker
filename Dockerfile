@@ -138,6 +138,32 @@ RUN mkdir -p /app/models/yolo26
 # packages are NOT part of this image's contract; Build Mode defaults to the
 # fallback contour pipeline (BUILD_SEGMENTATION_BACKEND=fallback below).
 
+# ---- OPTIONAL: S.I.M.S reconstruction stack (opt-in, default OFF) -----------
+# Built ONLY with `--build-arg INSTALL_RECONSTRUCT=1`. At the default "0" the
+# RUN steps are no-ops: NO apt/pip package is added and the monitoring stack
+# (torch/cv2/numpy/hub pins asserted above) is untouched. The opt-in
+# image adds the COLMAP CLI (apt, BSD; CUDA dense stereo) + pycolmap / open3d /
+# trimesh from requirements-reconstruct.txt (BSD/MIT/Apache only -- never
+# SuperPoint/SuperGlue). Serving is gated separately by RECONSTRUCT_ENABLED,
+# and reconstruction jobs never touch the GPU while live monitoring is active.
+# Without the deps every /capture/reconstruct* route answers 501.
+ARG INSTALL_RECONSTRUCT=0
+COPY requirements-reconstruct.txt /app/requirements-reconstruct.txt
+RUN if [ "$INSTALL_RECONSTRUCT" = "1" ]; then \
+        apt-get update && apt-get install -y --no-install-recommends colmap \
+        && rm -rf /var/lib/apt/lists/* \
+        && pip install --no-cache-dir -r /app/requirements-reconstruct.txt; \
+    else echo "INSTALL_RECONSTRUCT=0 -- reconstruction stack NOT installed (default)"; fi
+# Opt-in guard: the monitoring stack must be byte-for-byte unchanged by the
+# reconstruction install (same rule as the ultralytics install above).
+RUN if [ "$INSTALL_RECONSTRUCT" = "1" ]; then python -c "\
+import json, torch, torchvision, cv2, numpy, huggingface_hub; \
+b = json.load(open('/opt/yolo_dep_baseline.json')); \
+c = {'torch': torch.__version__, 'torchvision': torchvision.__version__, 'cv2': cv2.__version__, 'numpy': numpy.__version__, 'huggingface_hub': huggingface_hub.__version__}; \
+assert c == b, f'reconstruct deps changed the stack: {b} -> {c}'; \
+import pycolmap, open3d, trimesh; \
+print('reconstruct stack OK (monitoring stack preserved):', pycolmap.__version__, open3d.__version__)"; fi
+
 # Copy worker code
 COPY schema.py /app/schema.py
 COPY edgecrafter_loader.py /app/edgecrafter_loader.py
@@ -178,6 +204,11 @@ COPY shared /app/shared
 COPY gpu_vision /app/gpu_vision
 COPY temporal_reasoning /app/temporal_reasoning
 COPY agentic_cpu /app/agentic_cpu
+
+# S.I.M.S capture/reconstruct layer (/capture/*) + the Scan Mat generator.
+# Import-light (no torch/cv2/open3d/pycolmap at import time); OFF by default.
+COPY reconstruct /app/reconstruct
+COPY scripts/generate_scan_mat.py /app/scripts/generate_scan_mat.py
 
 # Worker code + upstream engine packages on PYTHONPATH. The EdgeCrafter ecdetseg
 # and ecpose subtrees each ship their own engine package; edgecrafter_loader.py
@@ -460,6 +491,20 @@ ENV CPU_AGENT_LLM_TIMEOUT_S="20"
 ENV CPU_AGENT_DISABLE_ON_GPU_PRESSURE="true"
 ENV CPU_AGENT_MAX_GPU_BUSY_RATIO="0.85"
 
+# ------- S.I.M.S capture / reconstruction (/capture/*) ------------------------
+# OFF by default: the routes exist but answer 501 reconstruct_disabled, so the
+# monitoring deployment is unchanged. Turn on ONLY on an image built with
+# --build-arg INSTALL_RECONSTRUCT=1. Jobs run on their own bounded pool and
+# wait (queued_waiting_idle) while any detect/stream session is live --
+# RECONSTRUCT_ALLOW_WHILE_LIVE=true is an explicit opt-in for a dedicated
+# reconstruction worker only. MultiSet credentials are never baked here.
+ENV RECONSTRUCT_ENABLED="false"
+ENV RECONSTRUCT_MAX_INFLIGHT="1"
+ENV RECONSTRUCT_JOB_TIMEOUT_MS="2700000"
+ENV RECONSTRUCT_ALLOW_WHILE_LIVE="false"
+ENV SCAN_MAX_SESSION_MB="800"
+ENV MULTISET_INGEST_MODE="manual"
+
 # ------- DEIMv2 (legacy fallback) configuration ------------------------------
 ENV DEIMV2_DEVICE="cuda"
 ENV DEIMV2_BACKEND="official-deimv2-hf"
@@ -481,13 +526,14 @@ required = [
     "/app/worker_guards.py", "/app/worker_runtime.py", "/app/worker_security.py",
     "/app/server.py", "/app/bootstrap.py",
     "/app/shared", "/app/gpu_vision", "/app/temporal_reasoning", "/app/agentic_cpu",
+    "/app/reconstruct",
 ]
 for p in required:
     if not os.path.exists(p):
         raise FileNotFoundError(f"missing required runtime file: {p}")
 for mod in ["worker_guards", "worker_runtime", "worker_security",
             "schema", "config_resolver", "vision_backend", "ws_vision",
-            "shared", "gpu_vision", "temporal_reasoning", "agentic_cpu"]:
+            "shared", "gpu_vision", "temporal_reasoning", "agentic_cpu", "reconstruct"]:
     importlib.import_module(mod)
     print("import OK:", mod)
 # CPU agent import guard must run in a CLEAN subprocess so earlier imports of

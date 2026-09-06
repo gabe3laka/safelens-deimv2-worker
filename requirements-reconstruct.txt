@@ -1,0 +1,22 @@
+# requirements-reconstruct.txt -- OPT-IN reconstruction stack (S.I.M.S).
+#
+# Installed ONLY when the image is built with `--build-arg INSTALL_RECONSTRUCT=1`.
+# The default image never sees these, so the live monitoring deployment cannot
+# be destabilised by them. Licences are restricted to BSD/MIT/Apache:
+#
+#   pycolmap  -- COLMAP 4.x Python bindings (BSD-3). Brings the SfM pipeline; learned
+#                features (ALIKED, Apache-2.0) + LightGlue matcher (Apache-2.0)
+#                are COLMAP's defaults where the build supports them, SIFT is the
+#                fallback. SuperPoint/SuperGlue (non-commercial) are NEVER used --
+#                reconstruct/colmap_runner.py asserts this.
+#   open3d    -- Poisson meshing, cropping, quadric simplification, GLB export (MIT).
+#   trimesh   -- GLB sanity/inspection helper (MIT).
+#
+# The dense MVS step (patch_match_stereo) needs the COLMAP *CLI* with CUDA; the
+# Dockerfile installs the `colmap` apt package in the same opt-in block. Without
+# it the pipeline meshes the sparse cloud (site) and still exports.
+#
+# Pins are exact so the opt-in image is reproducible; bump deliberately.
+pycolmap==4.2.0
+open3d==0.19.0
+trimesh==4.7.4
